@@ -1,0 +1,26 @@
+# Local runtime data and personal workspace state
+# 只保留 config.json（三体角色/额度/红线配置），其余运行状态不入库
+data/*
+!data/config.json
+.tribody/
+*.env
+.env*
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.log
