@@ -56,6 +56,15 @@
       ],
       "timeout_seconds": 900,
       "max_log_bytes": 16384
+    },
+    "codex": {
+      "command": [
+        "C:\\Users\\ADMIN\\AppData\\Local\\OpenAI\\Codex\\bin\\0c5c13f43ecf19fd\\codex.exe",
+        "exec",
+        "{prompt}"
+      ],
+      "timeout_seconds": 900,
+      "max_log_bytes": 16384
     }
   },
   "collectors": {

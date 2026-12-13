@@ -735,3 +735,6 @@ body.widget-mode { padding: 12px; min-height: 100svh; }
 /* 本地定制：隐藏首屏大标语与路由条（要恢复就删掉下面这两行） */
 .hero-header { display: none; }
 #routingBanner { display: none; }
+
+/* 本地定制：code/kbd/pre 继承正文字体，避免快捷键帮助回退到浏览器等宽字体 */
+code, kbd, samp, pre { font-family: inherit; }
