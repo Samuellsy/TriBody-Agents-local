@@ -10,14 +10,19 @@ from pathlib import Path
 from typing import Any
 
 from .config import ROLE_IDS, _atomic_write_json, ensure_initialized, load_config
+from .task_scope import (
+    DIRECT_EXECUTOR,
+    normalize_initiator,
+    supervisors_for,
+)
 
 _LOCK = threading.RLock()
 
 VALID_STAGES = ("intake", "plan", "execute", "review", "done")
 STAGE_DEFAULT_PROGRESS = {
-    "intake": 15,
-    "plan": 32,
-    "execute": 64,
+    "intake": 5,
+    "plan": 15,
+    "execute": 40,
     "review": 88,
     "done": 100,
 }
@@ -171,9 +176,23 @@ class TriBodyStore:
         status: str = "in_progress",
         stage: str | None = None,
         progress: int | None = None,
+        initiator: str | None = None,
+        executor: str | None = None,
+        estimate_minutes: float | None = None,
+        workspace: str | None = None,
+        checks: list[str] | None = None,
+        dispatch_decision: dict[str, Any] | None = None,
+        category: str | None = None,
     ) -> dict[str, Any]:
         if owner not in ROLE_IDS:
             raise ValueError(f"owner must be one of {ROLE_IDS}")
+        if initiator is not None and not str(initiator).strip():
+            initiator = None
+        canonical_initiator = normalize_initiator(initiator)
+        if canonical_initiator and not executor:
+            executor = DIRECT_EXECUTOR
+        if initiator is not None and (canonical_initiator is None or executor != DIRECT_EXECUTOR):
+            raise ValueError("initiator codex/antigravity requires executor dsh")
         title = title.strip()
         if not title:
             raise ValueError("title is required")
@@ -202,9 +221,156 @@ class TriBodyStore:
                 "created_at": now,
                 "updated_at": now,
             }
+            if canonical_initiator and executor == DIRECT_EXECUTOR:
+                task["initiator"] = canonical_initiator
+                task["executor"] = DIRECT_EXECUTOR
+                task["supervisor_review"] = {
+                    "status": "pending",
+                    "reviewers": list(supervisors_for(canonical_initiator)),
+                    "requested_at": now,
+                    "evidence": None,
+                }
+            if estimate_minutes is not None:
+                try:
+                    task["estimate_minutes"] = max(1, min(10000, int(float(estimate_minutes))))
+                except (TypeError, ValueError):
+                    pass
+            if workspace:
+                task["workspace"] = str(workspace)
+            if checks:
+                task["checks"] = [str(item)[:300] for item in checks if str(item).strip()][:12]
+            if category:
+                task["category"] = str(category).strip()[:40]
+            if isinstance(dispatch_decision, dict):
+                task["dispatch_decision"] = {
+                    "chosen": str(dispatch_decision.get("chosen") or "")[:40],
+                    "recommended": str(dispatch_decision.get("recommended") or "")[:40],
+                    "reason": " ".join(str(dispatch_decision.get("reason") or "").split())[:240],
+                    "source": str(dispatch_decision.get("source") or "user")[:24],
+                    "starts_external_client": False,
+                }
             tasks.insert(0, task)
             _atomic_write_json(self.tasks_path, tasks)
             return task
+
+    def mark_dispatch_origin(self, task_id: str, initiator: str, executor: str) -> dict[str, Any] | None:
+        """Record a task-level direct-dispatch origin without touching other tasks."""
+        canonical = normalize_initiator(initiator)
+        if canonical is None or executor != DIRECT_EXECUTOR:
+            return None
+        with _LOCK:
+            tasks = self.get_tasks()
+            for task in tasks:
+                if task.get("task_id") != task_id:
+                    continue
+                task["initiator"] = canonical
+                task["executor"] = DIRECT_EXECUTOR
+                review = task.get("supervisor_review")
+                # Preserve an evidence-backed review if one already exists.
+                if not (isinstance(review, dict) and review.get("status") == "reviewed" and review.get("evidence")):
+                    task["supervisor_review"] = {
+                        "status": "pending",
+                        "reviewers": list(supervisors_for(canonical)),
+                        "requested_at": task.get("created_at") or utc_now(),
+                        "evidence": None,
+                    }
+                _atomic_write_json(self.tasks_path, tasks)
+                return task
+            return None
+
+    def begin_task_execution(
+        self,
+        task_id: str,
+        initiator: str | None = None,
+        executor: str = DIRECT_EXECUTOR,
+    ) -> dict[str, Any] | None:
+        """Flip a reused task back to executing when a real run starts.
+
+        Dry-runs never call this.  A task coming from review/blocked/done is a
+        rework round: it turns orange and falls back into the development band.
+        A fresh intake keeps a normal (non-rework) build transition.
+        """
+        canonical = normalize_initiator(initiator)
+        if initiator is not None and (canonical is None or executor != DIRECT_EXECUTOR):
+            return None
+        with _LOCK:
+            tasks = self.get_tasks()
+            for task in tasks:
+                if task.get("task_id") != task_id:
+                    continue
+                now = utc_now()
+                previous_status = str(task.get("status") or "")
+                previous_stage = str(task.get("stage") or "")
+                try:
+                    previous_progress = int(task.get("progress") or 0)
+                except (TypeError, ValueError):
+                    previous_progress = 0
+                rework = (
+                    previous_status in ("review", "blocked", "done")
+                    or previous_stage == "review"
+                )
+                if rework:
+                    # Exactly one increment per real run start; the final
+                    # delivery must not count the rework again.
+                    task["rework_count"] = int(task.get("rework_count") or 0) + 1
+                    task["progress"] = 50
+                    task.setdefault("events", []).append({
+                        "at": now,
+                        "kind": "rework",
+                        "detail": f"Rework round #{task['rework_count']}",
+                        "text": f"返工第 {task['rework_count']} 轮 · 回到开发",
+                    })
+                elif previous_stage in ("", "intake") or previous_progress <= 5:
+                    # A new work order sitting at intake 5% enters development
+                    # normally instead of being mislabelled as rework.
+                    task["progress"] = STAGE_DEFAULT_PROGRESS["execute"]
+                task["status"] = "in_progress"
+                task["stage"] = "execute"
+                task["owner"] = "executor"
+                if canonical:
+                    task["initiator"] = canonical
+                    task["executor"] = DIRECT_EXECUTOR
+                    review = task.get("supervisor_review")
+                    if rework or not isinstance(review, dict):
+                        task["supervisor_review"] = {
+                            "status": "pending",
+                            "reviewers": list(supervisors_for(canonical)),
+                            "requested_at": now,
+                            "evidence": None,
+                        }
+                    elif not review.get("reviewers"):
+                        review["reviewers"] = list(supervisors_for(canonical))
+                task["events"] = task.get("events", [])[-24:]
+                task["updated_at"] = now
+                _atomic_write_json(self.tasks_path, tasks)
+                return task
+            return None
+
+    def append_task_event(
+        self,
+        task_id: str,
+        kind: str,
+        text: str,
+        at: str | None = None,
+    ) -> dict[str, Any]:
+        """Append one public, bounded event to a task timeline."""
+        with _LOCK:
+            tasks = self.get_tasks()
+            for task in tasks:
+                if task.get("task_id") != task_id:
+                    continue
+                event = {
+                    "at": at or utc_now(),
+                    "kind": str(kind or "update")[:24],
+                    "text": " ".join(str(text or "").split())[:160],
+                }
+                events = task.setdefault("events", [])
+                events.append(event)
+                task["events"] = events[-24:]
+                task["updated_at"] = event["at"]
+                _atomic_write_json(self.tasks_path, tasks)
+                return task
+            raise KeyError(f"task not found: {task_id}")
 
     def update_task(self, task_id: str, **updates: Any) -> dict[str, Any]:
         with _LOCK:
@@ -213,25 +379,85 @@ class TriBodyStore:
                 if task.get("task_id") == task_id:
                     now = utc_now()
                     events = task.setdefault("events", [])
-                    for key in ("title", "project", "owner", "track", "status", "stage", "progress", "notes", "rework_count", "receipt_verified"):
+                    previous_status = task.get("status")
+                    previous_stage = task.get("stage")
+                    for key in ("title", "project", "owner", "track", "status", "stage", "progress", "notes", "rework_count", "receipt_verified", "category"):
                         if key in updates and updates[key] is not None:
                             task[key] = updates[key]
                     if updates.get("status") == "done":
                         task["stage"] = "done"
                         task["progress"] = 100
-                        events.append({"at": now, "detail": "Marked done"})
+                        events.append({"at": now, "kind": "done", "detail": "Marked done", "text": "验收完成 · 任务关闭"})
                     elif updates.get("status") == "review":
                         task["stage"] = "review"
                         task["progress"] = max(int(task.get("progress") or 0), 88)
-                        events.append({"at": now, "detail": "Moved to verification review"})
+                        events.append({"at": now, "kind": "review", "detail": "Moved to verification review", "text": "提交验收 · 等待监工验收"})
                     elif updates.get("status") == "in_progress" and updates.get("rework_count") is not None:
                         task["stage"] = "execute"
                         task["progress"] = 50
-                        events.append({"at": now, "detail": f"Rework round #{task['rework_count']}"})
-                    task["events"] = events[-12:]
+                        events.append({
+                            "at": now,
+                            "kind": "rework",
+                            "detail": f"Rework round #{task['rework_count']}",
+                            "text": f"返工第 {task['rework_count']} 轮 · 回到开发",
+                        })
+                    report = updates.get("report")
+                    if isinstance(report, str) and report.strip():
+                        clean = " ".join(report.split())[:160]
+                        task["public_stage_note"] = clean
+                        events.append({"at": now, "kind": "report", "text": f"阶段结论 · {clean}"})
+                    elif updates.get("stage") and updates.get("stage") != previous_stage:
+                        stage_label = {
+                            "intake": "接单",
+                            "plan": "分析",
+                            "execute": "开发",
+                            "review": "待验收",
+                            "done": "完成",
+                        }.get(str(updates.get("stage")), "阶段更新")
+                        events.append({"at": now, "kind": "report", "text": f"阶段更新 · {stage_label}"})
+                    elif updates.get("status") == "in_progress" and previous_status != "in_progress" and previous_status is not None:
+                        events.append({"at": now, "kind": "dispatch", "text": "恢复执行"})
+                    task["events"] = events[-24:]
                     task["updated_at"] = now
                     _atomic_write_json(self.tasks_path, tasks)
                     return task
+            raise KeyError(f"task not found: {task_id}")
+
+    def record_supervisor_review(
+        self,
+        task_id: str,
+        evidence: str,
+        reviewers: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Record an explicit, public supervisor conclusion. Never calls a model."""
+        clean = " ".join(str(evidence or "").split())[:240]
+        if not clean:
+            raise ValueError("evidence is required for a supervisor review")
+        with _LOCK:
+            tasks = self.get_tasks()
+            for task in tasks:
+                if task.get("task_id") != task_id:
+                    continue
+                canonical = normalize_initiator(task.get("initiator"))
+                if canonical is None:
+                    raise ValueError("task has no direct dispatch origin")
+                assigned = list(reviewers or supervisors_for(canonical))
+                task["supervisor_review"] = {
+                    "status": "reviewed",
+                    "reviewers": assigned,
+                    "evidence": clean,
+                    "reviewed_at": utc_now(),
+                }
+                events = task.setdefault("events", [])
+                events.append({
+                    "at": utc_now(),
+                    "kind": "report",
+                    "text": f"监工评审完成 · {' + '.join(assigned)} · {clean}",
+                })
+                task["events"] = events[-24:]
+                task["updated_at"] = utc_now()
+                _atomic_write_json(self.tasks_path, tasks)
+                return task
             raise KeyError(f"task not found: {task_id}")
 
     def get_decisions(self) -> list[dict[str, Any]]:
@@ -319,6 +545,7 @@ class TriBodyStore:
         status: str = "active",
         task_id: str | None = None,
         receipt_hash: str | None = None,
+        initiator: str | None = None,
     ) -> dict[str, Any]:
         if source not in ROLE_IDS or target not in ROLE_IDS:
             raise ValueError(f"source/target must be one of {ROLE_IDS}")
@@ -333,8 +560,13 @@ class TriBodyStore:
             "receipt_hash": receipt_hash,
             "at": utc_now(),
         }
+        canonical = normalize_initiator(initiator)
+        if canonical:
+            entry["initiator"] = canonical
         with _LOCK:
             _append_jsonl(self.dispatches_path, entry)
+        if entry.get("initiator") and target == "executor" and task_id:
+            self.mark_dispatch_origin(task_id, entry["initiator"], DIRECT_EXECUTOR)
         return entry
 
     def get_dispatches(self, limit: int = 24) -> list[dict[str, Any]]:

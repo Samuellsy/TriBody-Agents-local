@@ -82,6 +82,7 @@ class InboxCollector:
                 status=str(ev.get("status", "active")),
                 task_id=ev.get("task_id"),
                 receipt_hash=ev.get("receipt_hash"),
+                initiator=ev.get("initiator"),
             )
             return True
         if kind == "task":

@@ -75,6 +75,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "max_log_bytes": 16384,
         }
     },
+    "pricing": {
+        "currency": "",
+        "unit": "per_1m_tokens",
+        "rates": {},
+    },
     "collectors": {
         "codex_sessions": {
             "enabled": False,

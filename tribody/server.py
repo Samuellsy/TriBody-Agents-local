@@ -2,22 +2,263 @@
 
 from __future__ import annotations
 
+import atexit
+import datetime as dt
+import errno
 import json
 import mimetypes
+import os
+import re
+import shutil
 import socket
+import subprocess
 import threading
 import urllib.parse
+import urllib.request
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from .collectors import InboxCollector, collect_local_sessions_metadata
+from .codex_context import CodexContextCache
 from .config import _configure_console_utf8, load_config, repo_root, resolve_data_dir, save_config
 from .demo import build_demo_snapshot, build_demo_tokens
 from .orbit import project_orbit
 from .routing import evaluate_routing, reserve_advisor_gate
+from .public_progress import local_progress
 from .store import TriBodyStore, utc_now
+from .task_scope import derive_task_scope
+from .practical import (
+    build_cost_report,
+    derive_anomalies,
+    load_settings,
+    acknowledge_anomaly,
+    recommend_dispatch,
+    record_cost_event,
+    run_auto_verification,
+    save_settings,
+    DEFAULT_SETTINGS,
+)
+from .supervision import build_supervision
+
+
+MODEL_METRICS_FILE = "model-metrics.json"
+MODEL_METRICS_SCRIPT = Path("scripts") / "model_metrics.cjs"
+LOCAL_OVERLAY_FILE = "dsh-headless.local.yml"
+MIN_NODE_MAJOR = 24
+# The collector republishes every 5s and declares a 20s stale window.
+METRICS_FRESH_SECONDS = 20
+METRICS_LISTEN_HOST = "127.0.0.1"
+METRICS_LISTEN_PORT = 8765
+
+
+def project_default_data_dir() -> Path:
+    """Return this checkout's real default runtime directory."""
+    return (repo_root() / "data").resolve()
+
+
+def metrics_local_context_allowed(
+    data_dir: Path,
+    demo_mode: bool,
+    listen_host: str,
+    listen_port: int,
+) -> bool:
+    """True only for this checkout's live, loopback-only 8765 service."""
+    if demo_mode:
+        return False
+    if str(listen_host or "").strip().lower() != METRICS_LISTEN_HOST:
+        return False
+    try:
+        if int(listen_port) != METRICS_LISTEN_PORT:
+            return False
+    except (TypeError, ValueError):
+        return False
+    try:
+        resolved = Path(data_dir).expanduser().resolve()
+        default = project_default_data_dir()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if resolved != default:
+        return False
+    return (resolved / LOCAL_OVERLAY_FILE).is_file()
+
+
+def metrics_snapshot_is_fresh(
+    path: Path,
+    now: dt.datetime | None = None,
+    fresh_seconds: int = METRICS_FRESH_SECONDS,
+) -> bool:
+    """A snapshot is fresh only when its own generated_at is recent enough."""
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        return False
+    generated_at = payload.get("generated_at")
+    if not isinstance(generated_at, str) or not generated_at.strip():
+        return False
+    try:
+        stamp = dt.datetime.fromisoformat(generated_at.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=dt.timezone.utc)
+    current = now or dt.datetime.now(dt.timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=dt.timezone.utc)
+    age = (current - stamp.astimezone(dt.timezone.utc)).total_seconds()
+    limit = max(0, int(fresh_seconds))
+    reported = payload.get("stale_after_sec")
+    if isinstance(reported, (int, float)) and reported > 0:
+        limit = min(limit, int(reported))
+    return abs(age) <= limit
+
+
+def node_major_version(executable: str) -> int | None:
+    """Return the major version of a Node executable, or None if unusable."""
+    try:
+        completed = subprocess.run(
+            [str(executable), "--version"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+            creationflags=_no_window_creationflags(),
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    output = completed.stdout or ""
+    text = output if isinstance(output, str) else output.decode("utf-8", errors="replace")
+    match = re.search(r"v?(\d+)\.", text)
+    return int(match.group(1)) if match else None
+
+
+def find_compatible_node() -> str | None:
+    """Find Node 24+ on PATH; never guesses at locations inside a user profile."""
+    seen: set[str] = set()
+    for name in ("node", "node.exe", "nodejs"):
+        executable = shutil.which(name)
+        if not executable:
+            continue
+        key = os.path.normcase(str(Path(executable).resolve()))
+        if key in seen:
+            continue
+        seen.add(key)
+        major = node_major_version(executable)
+        if major is not None and major >= MIN_NODE_MAJOR:
+            return executable
+    return None
+
+
+def _no_window_creationflags() -> int:
+    if os.name == "nt":
+        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return 0
+
+
+class ModelMetricsSupervisor:
+    """Owns the optional live collector child process for one server run."""
+
+    def __init__(
+        self,
+        *,
+        repo_dir: Path,
+        data_dir: Path,
+        web_dir: Path,
+        demo_mode: bool,
+        listen_host: str,
+        listen_port: int,
+    ) -> None:
+        self.repo_dir = Path(repo_dir)
+        self.data_dir = Path(data_dir)
+        self.web_dir = Path(web_dir)
+        self.demo_mode = demo_mode
+        self.listen_host = listen_host
+        self.listen_port = listen_port
+        self._process: subprocess.Popen[bytes] | None = None
+        self._lock = threading.Lock()
+        self._atexit_registered = False
+
+    @property
+    def metrics_path(self) -> Path:
+        return self.web_dir / MODEL_METRICS_FILE
+
+    @property
+    def running(self) -> bool:
+        process = self._process
+        return process is not None and process.poll() is None
+
+    def start_if_needed(self) -> str:
+        """Start the collector when every local-only precondition holds."""
+        with self._lock:
+            if self.running:
+                return "running"
+            if not metrics_local_context_allowed(
+                self.data_dir, self.demo_mode, self.listen_host, self.listen_port
+            ):
+                return "disabled"
+            if metrics_snapshot_is_fresh(self.metrics_path):
+                return "fresh"
+            script = self.repo_dir / MODEL_METRICS_SCRIPT
+            if not script.is_file():
+                return "collector_missing"
+            node = find_compatible_node()
+            if not node:
+                return "node_unavailable"
+            argv = [
+                node,
+                str(script),
+                f"--project={self.repo_dir.resolve()}",
+                f"--out={self.metrics_path.resolve()}",
+                f"--server=http://127.0.0.1:{self.listen_port}",
+            ]
+            try:
+                process = subprocess.Popen(
+                    argv,
+                    cwd=str(self.repo_dir.resolve()),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    creationflags=_no_window_creationflags(),
+                )
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return "spawn_failed"
+            self._process = process
+            if not self._atexit_registered:
+                atexit.register(self.stop)
+                self._atexit_registered = True
+            return "started"
+
+    def stop(self) -> None:
+        """Terminate the collector child; safe to call more than once."""
+        with self._lock:
+            process = self._process
+            self._process = None
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        except OSError:
+            pass
 
 
 def discover_lan_ips() -> list[str]:
@@ -63,6 +304,7 @@ class TriBodyApp:
         listen_host: str = "127.0.0.1",
         listen_port: int = 8765,
         read_only_lan: bool = False,
+        codex_home: Path | None = None,
     ) -> None:
         self.data_dir = data_dir
         self.store = TriBodyStore(data_dir)
@@ -73,8 +315,58 @@ class TriBodyApp:
         self.listen_host = listen_host
         self.listen_port = listen_port
         self.read_only_lan = read_only_lan
+        # Numeric-only fallback for an older resident collector.  It is warmed
+        # lazily and only consulted after every local/loopback guard passes.
+        self.codex_context = CodexContextCache(home=codex_home)
 
-    def snapshot(self, force_demo: bool | None = None, lang: str | None = None) -> dict[str, Any]:
+    @property
+    def model_metrics_path(self) -> Path:
+        return self.web_dir / MODEL_METRICS_FILE
+
+    def metrics_local_only(self) -> bool:
+        return metrics_local_context_allowed(
+            self.data_dir, self.demo_mode, self.listen_host, self.listen_port
+        )
+
+    def is_model_metrics_artifact(self, path: Path) -> bool:
+        """Match the canonical snapshot, its temp files, and filesystem aliases."""
+        target = self.model_metrics_path
+        normalized = path.name.lower().rstrip(" .").replace("_", "-")
+        if "model-metrics" in normalized:
+            return True
+        try:
+            resolved = path.resolve()
+            resolved_name = resolved.name.lower().rstrip(" .").replace("_", "-")
+            if "model-metrics" in resolved_name or resolved == target.resolve():
+                return True
+        except (OSError, RuntimeError, ValueError):
+            pass
+        try:
+            if target.is_file() and path.is_file():
+                left = path.stat()
+                right = target.stat()
+                if left.st_ino and right.st_ino:
+                    return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+        except OSError:
+            pass
+        return False
+
+    def is_canonical_model_metrics(self, path: Path) -> bool:
+        """Only the exact snapshot filename at the exact web path is canonical."""
+        if path.name.lower().rstrip(" .") != MODEL_METRICS_FILE:
+            return False
+        try:
+            return path.resolve() == self.model_metrics_path.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    def snapshot(
+        self,
+        force_demo: bool | None = None,
+        lang: str | None = None,
+        task_id: str | None = None,
+        local_client: bool = False,
+    ) -> dict[str, Any]:
         use_demo = self.demo_mode if force_demo is None else force_demo
         config = self.store.get_config()
         if use_demo:
@@ -85,20 +377,223 @@ class TriBodyApp:
             quotas = self.store.get_quotas()
             gates = self.store.get_gates(limit=100)
             routing = evaluate_routing(quotas, gates, config)
+            tasks = [self.public_task(task) for task in self.store.get_tasks()]
             snap = {
                 "is_demo": False,
                 "server_time": utc_now(),
                 "config": config,
                 "quotas": quotas,
                 "routing": routing,
-                "tasks": self.store.get_tasks(),
+                "tasks": tasks,
                 "decisions": self.store.get_decisions(),
                 "sessions": self.store.get_sessions(),
                 "dispatches": self.store.get_dispatches(limit=24),
                 "gates": list(reversed(gates[-20:])),
             }
+        snap["tasks"] = [self.public_task(task) for task in snap.get("tasks", []) if isinstance(task, dict)]
+        snap["practical"] = self.practical_snapshot(
+            snap.get("tasks", []),
+            snap.get("dispatches", []),
+            snap.get("quotas", {}),
+            use_demo,
+            local_client=local_client,
+        )
+        snap["task_scope"] = derive_task_scope(snap.get("tasks", []), selected_task_id=task_id)
         snap["orbit"] = project_orbit(snap)
+        if local_client and not use_demo:
+            snap["codex_progress"] = local_progress(self.store.data_dir, {t.get("task_id") for t in snap["tasks"]})
         return snap
+
+    @staticmethod
+    def public_task(task: dict[str, Any]) -> dict[str, Any]:
+        """Strip local paths and verification command text from API-visible tasks."""
+        out = {
+            key: value
+            for key, value in task.items()
+            if key not in ("workspace", "checks", "verification_plan", "run_ids")
+        }
+        auto = out.get("auto_accept")
+        if isinstance(auto, dict):
+            evidence = auto.get("evidence") if isinstance(auto.get("evidence"), dict) else {}
+            out["auto_accept"] = {
+                key: auto.get(key)
+                for key in ("attempt_key", "status", "at", "retry_count", "not_supervisor_review")
+                if key in auto
+            }
+            if evidence:
+                out["auto_accept"]["evidence"] = {
+                    key: evidence.get(key)
+                    for key in ("verdict", "receipt_hash", "checks_count", "results_ok", "verified_at", "not_supervisor_review")
+                    if key in evidence
+                }
+        history = out.get("auto_accept_history")
+        if isinstance(history, list):
+            out["auto_accept_history"] = [
+                {
+                    key: item.get(key)
+                    for key in ("attempt_key", "status", "at", "retry_count", "not_supervisor_review")
+                    if key in item
+                }
+                for item in history[-10:]
+                if isinstance(item, dict)
+            ]
+        return out
+
+    @staticmethod
+    def _context_unavailable(reason: str) -> dict[str, Any]:
+        return {
+            "available": False,
+            "reason": reason,
+            "primary": None,
+            "models": {},
+        }
+
+    def _v4_context(self) -> dict[str, Any]:
+        """Numeric-only DeepSeek fields from the canonical local snapshot."""
+        base = {"model": "v4", "label": "DeepSeek", "source": "local_model_metrics_token_count_only"}
+        path = self.model_metrics_path
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {**base, "available": False, "reason": "no_metrics"}
+        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+            return {**base, "available": False, "reason": "invalid_metrics"}
+        activity = ((payload.get("models") or {}).get("v4") or {}).get("activity")
+        if not isinstance(activity, dict):
+            return {**base, "available": False, "reason": "no_dsh_activity"}
+
+        def num(key: str) -> int | None:
+            value = activity.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                return None
+            return int(value)
+
+        context_tokens = num("context_tokens")
+        context_window = num("context_window")
+        pct = None
+        if context_tokens is not None and context_window:
+            pct = round(min(100.0, context_tokens / context_window * 100), 1)
+        return {
+            **base,
+            "available": True,
+            "updated_at": payload.get("generated_at"),
+            "context_tokens": context_tokens,
+            "context_window": context_window,
+            "context_pct": pct,
+            "context_estimated": bool(activity.get("context_estimated")) if pct is not None else None,
+            "session_cumulative_tokens": num("tokens"),
+            "cache_read_tokens": num("cache_read_tokens"),
+            "cache_hit_pct": (
+                activity.get("cache_hit_pct")
+                if isinstance(activity.get("cache_hit_pct"), (int, float))
+                else None
+            ),
+            "state": (
+                activity.get("state")
+                if activity.get("state") in ("running", "idle", "unknown")
+                else "unknown"
+            ),
+        }
+
+    def local_context(self, *, local_client: bool = False) -> dict[str, Any]:
+        """Return numeric context values only for an authorized local request.
+
+        The fail-closed default is deliberate: LAN clients, demo mode, custom
+        data directories and non-loopback services never reach the readers.
+        """
+        if not local_client:
+            return self._context_unavailable("non_loopback_client")
+        if not self.metrics_local_only():
+            return self._context_unavailable("local_only_guard")
+        astra = self.codex_context.get()
+        v4 = self._v4_context()
+        models = {"astra": astra, "v4": v4}
+        available = any(bool(entry.get("available")) for entry in models.values())
+        primary = None
+        if astra.get("context_pct") is not None:
+            primary = "astra"
+        elif v4.get("context_pct") is not None:
+            primary = "v4"
+        elif astra.get("available"):
+            primary = "astra"
+        elif v4.get("available"):
+            primary = "v4"
+        reason = None
+        if not available:
+            reason = astra.get("reason") or v4.get("reason") or "unknown"
+        context = {
+            "available": available,
+            "primary": primary,
+            "source": (
+                astra.get("source")
+                if astra.get("available")
+                else (v4.get("source") if v4.get("available") else None)
+            ),
+            "updated_at": astra.get("updated_at") or v4.get("updated_at"),
+            "reason": reason,
+            "models": models,
+            # Convenience aliases for callers that need one named model.
+            "astra": astra,
+            "v4": v4,
+        }
+        primary_entry = models.get(primary) if primary else None
+        if isinstance(primary_entry, dict):
+            for key in (
+                "context_tokens", "context_window", "context_pct", "context_estimated",
+                "session_cumulative_tokens", "cache_read_tokens", "cache_hit_pct",
+                "input_tokens", "output_tokens", "state",
+            ):
+                if key in primary_entry:
+                    context[key] = primary_entry[key]
+        return context
+
+    def practical_snapshot(
+        self,
+        tasks: list[dict[str, Any]],
+        dispatches: list[dict[str, Any]],
+        quotas: dict[str, Any],
+        use_demo: bool,
+        *,
+        local_client: bool = False,
+    ) -> dict[str, Any]:
+        settings = load_settings(self.data_dir) if not use_demo else DEFAULT_SETTINGS
+        context = (
+            self.local_context(local_client=local_client)
+            if not use_demo
+            else {"available": False, "reason": "demo", "primary": None, "models": {}}
+        )
+        if use_demo:
+            return {
+                "is_demo": True,
+                "settings": settings,
+                "cost": {"reports": [], "by_task": {}, "projects": [], "by_executor": [], "filters": {}},
+                "anomalies": [],
+                "context": context,
+                "source_note": "demo mode shows no task cost or alerts",
+            }
+        config = self.store.get_config()
+        report = build_cost_report(tasks, self.data_dir, config)
+        anomalies = derive_anomalies(
+            tasks,
+            quotas,
+            settings,
+            dispatches,
+            data_dir=self.data_dir,
+            reports=report["by_task"],
+            context=context,
+        )
+        for anomaly in anomalies:
+            task = report["by_task"].get(anomaly.get("task_id") or "")
+            if task is not None:
+                task["anomalies"].append(anomaly)
+        return {
+            "is_demo": False,
+            "settings": settings,
+            "cost": report,
+            "anomalies": anomalies,
+            "context": context,
+            "automation": settings.get("automation"),
+        }
 
     def remote_info(self) -> dict[str, Any]:
         lan_enabled = self.listen_host in ("0.0.0.0", "::", "")
@@ -184,6 +679,7 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
             qs = urllib.parse.parse_qs(parsed.query)
             demo_q = qs.get("demo", [None])[0]
             lang_q = qs.get("lang", [None])[0]
+            task_q = qs.get("task", [None])[0]
             force_demo = True if demo_q == "1" else (False if demo_q == "0" else None)
 
             if path == "/api/health":
@@ -195,12 +691,22 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                 })
                 return
             if path == "/api/state":
-                snap = app.snapshot(force_demo=force_demo, lang=lang_q)
+                snap = app.snapshot(
+                    force_demo=force_demo,
+                    lang=lang_q,
+                    task_id=task_q,
+                    local_client=self._is_loopback(),
+                )
                 snap["read_only_client"] = app.read_only_lan and not self._is_loopback()
                 self._send_json(snap)
                 return
             if path == "/api/orbit":
-                self._send_json(app.snapshot(force_demo=force_demo, lang=lang_q)["orbit"])
+                self._send_json(app.snapshot(
+                    force_demo=force_demo,
+                    lang=lang_q,
+                    task_id=task_q,
+                    local_client=self._is_loopback(),
+                )["orbit"])
                 return
             if path == "/api/remote-info":
                 self._send_json(app.remote_info())
@@ -211,6 +717,43 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/api/config":
                 self._send_json(load_config(app.data_dir))
+                return
+            if path == "/api/context":
+                if not self._is_loopback():
+                    self._send_json(
+                        {"available": False, "error": "local_only"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                self._send_json(app.local_context(local_client=True))
+                return
+            if path == "/api/supervision":
+                if not self._is_loopback():
+                    self._send_json({"ok": False, "error": "local_only"}, HTTPStatus.FORBIDDEN)
+                    return
+                if app.demo_mode:
+                    self._send_json({"ok": False, "error": "demo_mode_read_only"}, HTTPStatus.CONFLICT)
+                    return
+                category = (qs.get("category", [None])[0] or "").strip() or None
+                task_id = (qs.get("task", [None])[0] or "").strip() or None
+                files_raw = qs.get("files", ["0"])[0]
+                try:
+                    files = max(0, min(10000, int(files_raw or 0)))
+                except ValueError:
+                    files = 0
+                self._send_json(build_supervision(
+                    app.store,
+                    category=category,
+                    task_id=task_id,
+                    refresh=False,
+                    query={
+                        "title": (qs.get("title", [""])[0] or "")[:160],
+                        "notes": (qs.get("notes", [""])[0] or "")[:400],
+                        "files": files,
+                        "track": (qs.get("track", [""])[0] or "")[:24],
+                        "risk": (qs.get("risk", [""])[0] or "")[:16],
+                    },
+                ))
                 return
             if path == "/icon-512.png":
                 self._send_file(app.assets_dir / "tribody-icon.png")
@@ -232,6 +775,14 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
 
             candidate = (app.web_dir / path.lstrip("/")).resolve()
             if candidate.is_relative_to(app.web_dir.resolve()) and candidate.is_file():
+                if app.is_model_metrics_artifact(candidate) and not (
+                    app.is_canonical_model_metrics(candidate)
+                    and app.metrics_local_only()
+                    and self._is_loopback()
+                    and force_demo is not True
+                ):
+                    self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
+                    return
                 self._send_file(candidate)
                 return
 
@@ -250,6 +801,11 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             body = self._read_json_body()
+            # Synthetic demo telemetry is display-only.  The one exception is
+            # the explicit toggle itself; recommendation is a pure read.
+            if app.demo_mode and path not in ("/api/demo/toggle", "/api/recommend"):
+                self._send_json({"ok": False, "error": "demo_mode_read_only"}, HTTPStatus.CONFLICT)
+                return
             try:
                 if path == "/api/demo/toggle":
                     app.demo_mode = bool(body.get("enabled", not app.demo_mode))
@@ -281,8 +837,13 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                         status=str(body.get("status", "in_progress")),
                         stage=body.get("stage"),
                         progress=body.get("progress"),
+                        initiator=body.get("initiator"),
+                        executor=body.get("executor"),
+                        estimate_minutes=body.get("estimate_minutes"),
+                        category=body.get("category"),
+                        dispatch_decision=body.get("dispatch_decision") if isinstance(body.get("dispatch_decision"), dict) else None,
                     )
-                    self._send_json({"ok": True, "task": task}, HTTPStatus.CREATED)
+                    self._send_json({"ok": True, "task": TriBodyApp.public_task(task)}, HTTPStatus.CREATED)
                     return
                 if path == "/api/tasks/update":
                     task = app.store.update_task(
@@ -294,8 +855,18 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                         notes=body.get("notes"),
                         rework_count=body.get("rework_count"),
                         receipt_verified=body.get("receipt_verified"),
+                        category=body.get("category"),
+                        report=body.get("report"),
                     )
-                    self._send_json({"ok": True, "task": task})
+                    self._send_json({"ok": True, "task": TriBodyApp.public_task(task)})
+                    return
+                if path == "/api/tasks/review":
+                    task = app.store.record_supervisor_review(
+                        str(body.get("task_id", "")),
+                        evidence=str(body.get("evidence", "")),
+                        reviewers=[str(item) for item in (body.get("reviewers") or []) if str(item).strip()] or None,
+                    )
+                    self._send_json({"ok": True, "task": TriBodyApp.public_task(task)})
                     return
                 if path == "/api/decisions":
                     dec = app.store.create_decision(
@@ -324,6 +895,7 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                     self._send_json({"ok": True, "session": sess})
                     return
                 if path == "/api/dispatches":
+                    initiator = body.get("initiator")
                     ev = app.store.record_dispatch(
                         source=str(body.get("source", "hub")),
                         target=str(body.get("target", "executor")),
@@ -332,6 +904,7 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                         status=str(body.get("status", "active")),
                         task_id=body.get("task_id"),
                         receipt_hash=body.get("receipt_hash"),
+                        initiator=str(initiator) if initiator else None,
                     )
                     self._send_json({"ok": True, "event": ev}, HTTPStatus.CREATED)
                     return
@@ -355,6 +928,70 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                     )
                     self._send_json({"ok": True, "row": row})
                     return
+                if path == "/api/costs/record":
+                    if app.demo_mode:
+                        self._send_json({"ok": False, "error": "demo_mode_read_only"}, HTTPStatus.CONFLICT)
+                        return
+                    task_id = str(body.get("task_id", ""))
+                    task = next((t for t in app.store.get_tasks() if t.get("task_id") == task_id), None)
+                    if task is None:
+                        raise KeyError("task not found")
+                    values = body.get("values") if isinstance(body.get("values"), dict) else body
+                    event = record_cost_event(
+                        app.data_dir,
+                        task_id=task_id,
+                        project=str(task.get("project") or "default"),
+                        role=str(body.get("role", "executor")),
+                        phase=str(body.get("phase", "")),
+                        kind="usage",
+                        values=values,
+                        source=str(body.get("source", "api")),
+                        quality="measured",
+                        session_id=str(body.get("session_id", "")),
+                        run_id=str(body.get("run_id", "")),
+                        round_no=int(body.get("round", 0) or 0),
+                        note=str(body.get("note", "")),
+                    )
+                    self._send_json({"ok": True, "event": event})
+                    return
+                if path == "/api/settings":
+                    if app.demo_mode:
+                        self._send_json({"ok": False, "error": "demo_mode_read_only"}, HTTPStatus.CONFLICT)
+                        return
+                    self._send_json({"ok": True, "settings": save_settings(app.data_dir, body)})
+                    return
+                if path == "/api/anomalies/ack":
+                    if app.demo_mode:
+                        self._send_json({"ok": False, "error": "demo_mode_read_only"}, HTTPStatus.CONFLICT)
+                        return
+                    self._send_json({
+                        "ok": True,
+                        "state": acknowledge_anomaly(
+                            app.data_dir,
+                            str(body.get("anomaly_id", "")),
+                            str(body.get("action", "ack")),
+                            int(body.get("minutes", 30) or 30),
+                        ),
+                    })
+                    return
+                if path == "/api/recommend":
+                    report = build_cost_report(
+                        app.store.get_tasks(), app.data_dir, app.store.get_config()
+                    )
+                    self._send_json(recommend_dispatch(
+                        body,
+                        app.store.get_quotas(),
+                        load_settings(app.data_dir) if not app.demo_mode else DEFAULT_SETTINGS,
+                        report.get("reports") or [],
+                    ))
+                    return
+                if path == "/api/automation/run":
+                    if app.demo_mode:
+                        self._send_json({"ok": False, "error": "demo_mode_read_only"}, HTTPStatus.CONFLICT)
+                        return
+                    task_id = str(body.get("task_id", "")).strip() or None
+                    self._send_json(run_auto_verification(app.store, task_id=task_id))
+                    return
             except (ValueError, KeyError) as exc:
                 self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
@@ -364,14 +1001,47 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+def dashboard_url(host: str, port: int) -> str:
+    """Browser URL for a server bound to `host` (wildcard binds resolve to loopback)."""
+    browser_host = host if host not in ("", "0.0.0.0", "::") else "127.0.0.1"
+    return f"http://{browser_host}:{port}/"
+
+
+def open_dashboard(host: str, port: int) -> bool:
+    """Ask the default browser to open the dashboard; never raises."""
+    try:
+        return bool(webbrowser.open(dashboard_url(host, port)))
+    except Exception:
+        return False
+
+
+def tri_body_already_running(host: str, port: int, timeout: float = 0.8) -> bool:
+    """True when a TriBody server already answers on this port.
+
+    Binding alone is not a reliable guard on Windows: SO_REUSEADDR lets a
+    second process share the port, so probe the health endpoint instead.
+    """
+    try:
+        with urllib.request.urlopen(dashboard_url(host, port) + "api/health", timeout=timeout) as response:
+            payload = json.loads(response.read(4096).decode("utf-8", "replace"))
+        return bool(payload.get("ok"))
+    except Exception:
+        return False
+
+
 def run_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     data_dir: Path | None = None,
     demo_mode: bool = False,
     read_only_lan: bool = False,
+    open_browser: bool = False,
 ) -> None:
     _configure_console_utf8()
+    if open_browser and tri_body_already_running(host, port):
+        print(f"TriBody Cockpit is already running on port {port}; opening it.")
+        open_dashboard(host, port)
+        return
     resolved = resolve_data_dir(data_dir)
     app = TriBodyApp(
         resolved,
@@ -380,20 +1050,54 @@ def run_server(
         listen_port=port,
         read_only_lan=read_only_lan,
     )
-    server = ThreadingHTTPServer((host, port), make_handler(app))
-    mode_tag = "DEMO" if demo_mode else "LIVE"
-    lan_note = " · LAN READ-ONLY" if (host in ("0.0.0.0", "::") and read_only_lan) else (" · LAN" if host in ("0.0.0.0", "::") else "")
-    print(f"TriBody Cockpit [{mode_tag}{lan_note}] listening on http://{host}:{port}")
-    print(f"  Full Cockpit : http://127.0.0.1:{port}/")
-    print(f"  3D Orbit HUD : http://127.0.0.1:{port}/orbit")
-    print(f"  Mini Widget  : http://127.0.0.1:{port}/widget")
-    if host in ("0.0.0.0", "::"):
-        for ip in discover_lan_ips():
-            print(f"  iPad / LAN   : http://{ip}:{port}/   (3D Orbit: http://{ip}:{port}/orbit)")
-    print(f"  Workspace    : {resolved}")
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nShutting down TriBody Cockpit.")
+        server = ThreadingHTTPServer((host, port), make_handler(app))
+    except OSError as exc:
+        # The port is already taken: if this launch was only meant to show the
+        # dashboard, hand the existing instance to the browser instead of
+        # failing (double-clicking the shortcut twice must be harmless).
+        if open_browser and getattr(exc, "errno", None) in (
+            errno.EADDRINUSE, 10048,  # 10048 = WSAEADDRINUSE on Windows
+        ):
+            print(f"TriBody Cockpit is already running on port {port}; opening it.")
+            open_dashboard(host, port)
+            return
+        raise
+    metrics = ModelMetricsSupervisor(
+        repo_dir=repo_root(),
+        data_dir=resolved,
+        web_dir=app.web_dir,
+        demo_mode=demo_mode,
+        listen_host=host,
+        listen_port=port,
+    )
+    try:
+        try:
+            metrics_state = metrics.start_if_needed()
+        except Exception:
+            # Live usage is optional; never block the cockpit because of it.
+            metrics_state = "unavailable"
+        mode_tag = "DEMO" if demo_mode else "LIVE"
+        lan_note = " · LAN READ-ONLY" if (host in ("0.0.0.0", "::") and read_only_lan) else (" · LAN" if host in ("0.0.0.0", "::") else "")
+        print(f"TriBody Cockpit [{mode_tag}{lan_note}] listening on http://{host}:{port}")
+        print(f"  Full Cockpit : http://127.0.0.1:{port}/")
+        print(f"  3D Orbit HUD : http://127.0.0.1:{port}/orbit")
+        print(f"  Mini Widget  : http://127.0.0.1:{port}/widget")
+        if metrics_state == "started":
+            print("  Model metrics: live collector started for this session")
+        if host in ("0.0.0.0", "::"):
+            for ip in discover_lan_ips():
+                print(f"  iPad / LAN   : http://{ip}:{port}/   (3D Orbit: http://{ip}:{port}/orbit)")
+        print(f"  Workspace    : {resolved}")
+        if open_browser:
+            # The socket is already listening, so the browser can load the page
+            # right away; no polling loop is needed.
+            if not open_dashboard(host, port):
+                print("  Could not open a browser; open the URL above manually.")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nShutting down TriBody Cockpit.")
     finally:
+        metrics.stop()
         server.server_close()

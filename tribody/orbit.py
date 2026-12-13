@@ -6,6 +6,7 @@ import datetime as dt
 from typing import Any
 
 from .config import ROLE_IDS
+from .task_scope import apply_task_scope, derive_task_scope
 
 
 def _is_fresh(stamp: str | None, now: dt.datetime, window_sec: int = 300) -> bool:
@@ -28,6 +29,9 @@ def project_orbit(snapshot: dict[str, Any]) -> dict[str, Any]:
     tasks = snapshot.get("tasks", [])
     dispatches = snapshot.get("dispatches", [])
     is_demo = bool(snapshot.get("is_demo", False))
+    task_scope = snapshot.get("task_scope")
+    if not isinstance(task_scope, dict):
+        task_scope = derive_task_scope(tasks)
 
     nodes: list[dict[str, Any]] = []
     for role_id in ROLE_IDS:
@@ -94,6 +98,8 @@ def project_orbit(snapshot: dict[str, Any]) -> dict[str, Any]:
             "active": len(sats) > 0,
         })
 
+    apply_task_scope(nodes, task_scope)
+
     links: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     for ev in dispatches[:12]:
@@ -111,6 +117,7 @@ def project_orbit(snapshot: dict[str, Any]) -> dict[str, Any]:
             "status": ev.get("status", "logged"),
             "task_id": ev.get("task_id"),
             "receipt_hash": ev.get("receipt_hash"),
+            **({"initiator": ev["initiator"]} if ev.get("initiator") else {}),
             "at": ev.get("at"),
             "active": is_active,
         })
@@ -130,6 +137,7 @@ def project_orbit(snapshot: dict[str, Any]) -> dict[str, Any]:
         "is_demo": is_demo,
         "server_time": snapshot.get("server_time"),
         "routing": snapshot.get("routing", {}),
+        "task_scope": task_scope,
         "nodes": nodes,
         "links": links,
         "events": events,

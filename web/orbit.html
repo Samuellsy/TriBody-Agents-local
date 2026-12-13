@@ -5,13 +5,15 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="三体 3D 星盘">
-  <title>TriBody — 3D 协同星盘</title>
+  <meta name="apple-mobile-web-app-title" content="三体轨道">
+  <title>TriBody — 三体轨道</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-512.png">
   <link rel="stylesheet" href="/styles.css">
   <script src="/i18n.js" defer></script>
+  <script src="/model-usage.js" defer></script>
+  <script src="/task-view.js" defer></script>
   <script src="/orbit.js" defer></script>
 </head>
 <body class="orbit-standalone">
@@ -21,7 +23,7 @@
         <img src="/favicon.svg" alt="TriBody icon" class="brand-icon">
         <div class="wordmark">
           <span data-i18n="brand">TriBody</span>
-          <small data-i18n="orbitTitle">3D Collaboration Orbit</small>
+          <small data-i18n="orbitTitle">TriBody Orbit</small>
         </div>
       </div>
       <div class="top-actions">
@@ -39,6 +41,14 @@
   <main class="orbit-standalone-shell">
     <div id="orbitFull"></div>
     <aside class="orbit-side-hud">
+      <section id="currentTaskPanel" class="panel current-task-panel">
+            <div class="panel-head">
+              <h2 id="taskPanelHeading">Current Task</h2>
+              <button type="button" id="currentTaskToggle" aria-controls="currentTaskBody" class="ghost" aria-expanded="true">−</button>
+            </div>
+            <div id="currentTaskBody"></div>
+          </section>
+      <div id="sideScope" class="task-scope-banner" hidden></div>
       <div id="sideRouting" class="routing-banner" style="margin:0"></div>
       <div id="sideQuotas" style="display:flex;flex-direction:column;gap:12px"></div>
     </aside>
@@ -48,26 +58,24 @@
     window.addEventListener('DOMContentLoaded', () => {
       const i18n = window.TriBodyI18n;
       const t = k => i18n.t(k);
+      const usage = window.TriBodyModelUsage;
       const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      const scene = window.TriBodyOrbit.mount(document.getElementById('orbitFull'), { standalone: true });
+      const sceneRoot = document.getElementById('orbitFull');
+      const scene = window.TriBodyOrbit.mount(sceneRoot, { standalone: true });
       const query = new URLSearchParams(location.search);
       const forceDemo = query.get('demo');
+      let raw = null;
       let latest = null;
 
       const savedTheme = query.get('theme') || localStorage.getItem('tribody-theme');
       if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
-
-      function ringHtml(pct, color, pressure) {
-        const has = typeof pct === 'number' && Number.isFinite(pct);
-        const val = has ? Math.max(0, Math.min(100, pct)) : 0;
-        return `<div class="ring-box" style="width:62px;height:62px;--card-accent:${esc(color)}"><svg viewBox="0 0 72 72"><circle class="ring-track" cx="36" cy="36" r="30"/><circle class="ring-arc" data-pressure="${esc(pressure)}" cx="36" cy="36" r="30" pathLength="100" style="stroke-dashoffset:${(100 - val).toFixed(1)};opacity:${has ? 1 : 0.15}"/></svg><span class="ring-center" style="font-size:13px">${has ? Math.round(val) + '%' : '—'}</span></div>`;
-      }
 
       function renderSide() {
         const lang = i18n.getLang();
         document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
         document.querySelectorAll('[data-set-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.setLang === lang)));
         if (!latest) return;
+        usage.applySceneMeta(sceneRoot, latest);
         const isDemo = !!latest.is_demo;
         const btn = document.getElementById('demoBtn');
         btn.disabled = !!latest.read_only_client;
@@ -75,22 +83,23 @@
         btn.textContent = isDemo ? t('btnDemoOn') : t('btnDemoOff');
 
         const r = latest.routing || {};
+        const scope = latest.task_scope?.active ? latest.task_scope : null;
+        const scopeEl = document.getElementById('sideScope');
+        scopeEl.hidden = !scope;
+        document.getElementById('sideRouting').hidden = !!scope;
+        if (scope) {
+          const review = scope.supervisor_review || {};
+          const pending = review.status !== 'reviewed' || !review.evidence;
+          scopeEl.innerHTML = `<span class="task-scope-kicker">${esc(lang === 'zh' ? (scope.origin_zh || '直派') : (scope.origin_en || 'Task scope'))}</span>
+            <strong>${esc(usage.taskScopeText(latest) || `Hub ${scope.roles?.hub?.provider || 'Astra'} · Executor ${scope.roles?.executor?.provider || 'DeepSeek'} · Supervisors ${scope.roles?.advisor?.provider || 'Carbon + Opus'}`)}</strong>
+            <span class="task-scope-note">${esc(lang === 'zh' ? scope.label_zh : scope.label_en)} · ${esc(scope.task_id)} · ${pending ? esc(lang === 'zh' ? '监工待评审' : 'Supervisors pending') : esc(lang === 'zh' ? '已审核' : 'Reviewed')}</span>`;
+        } else {
+          scopeEl.innerHTML = '';
+        }
         document.getElementById('sideRouting').innerHTML = `<span>${esc(lang === 'zh' ? r.summary_zh : r.summary_en)}</span>`;
-        document.getElementById('sideQuotas').innerHTML = (latest.orbit?.nodes || []).map(n => {
-          const burn = typeof n.burn_rate_pct_per_h === 'number' ? `−${n.burn_rate_pct_per_h.toFixed(1)}%/h` : '—';
-          return `
-            <article class="quota-card" style="--card-accent:${esc(n.color)};padding:12px 14px">
-              <div class="quota-ring-layout">
-                ${ringHtml(n.remaining_pct, n.color, n.pressure)}
-                <div class="quota-details">
-                  <div class="quota-name" style="margin-bottom:4px"><strong>${esc(n.name)}</strong><small>${esc(n.provider)}</small></div>
-                  <div class="empty-note" style="margin:0">${t('burnRate')}: <b>${burn}</b></div>
-                  <div class="empty-note" style="margin:2px 0 0">${t('satellites')}: <b>${n.concurrent || 0}</b></div>
-                </div>
-              </div>
-            </article>
-          `;
-        }).join('');
+        document.getElementById('sideQuotas').innerHTML = (latest.orbit?.nodes || []).map(n =>
+          usage.quotaCardHtml(n, { compact: true }),
+        ).join('');
       }
 
       let pollTimer = 0;
@@ -100,10 +109,21 @@
         try {
           const params = new URLSearchParams({ lang: i18n.getLang() });
           if (forceDemo) params.set('demo', forceDemo);
-          const res = await fetch(`/api/state?${params.toString()}`, { cache: 'no-store' });
-          latest = await res.json();
-          scene.update(latest.orbit);
+          const taskQuery = window.TriBodyOrbit.taskQuery?.() || '';
+          const res = await fetch(`/api/state?${params.toString()}${taskQuery}`, { cache: 'no-store' });
+          raw = window.TriBodyOrbit.withTaskScope(await res.json());
+          latest = usage.decorateSnapshot(raw);
+          scene.update(latest.orbit, latest);
           renderSide();
+          const stateToken = raw;
+          const metricsToken = usage.getMetrics()?.generated_at;
+          usage.loadMetrics().then(() => {
+            if (raw !== stateToken || document.hidden) return;
+            if (usage.getMetrics()?.generated_at === metricsToken) return;
+            latest = usage.decorateSnapshot(raw);
+            scene.update(latest.orbit, latest);
+            renderSide();
+          });
         } catch {
           scene.offline();
         }
@@ -121,7 +141,22 @@
       });
 
       document.querySelectorAll('[data-set-lang]').forEach(b => b.onclick = () => { i18n.setLang(b.dataset.setLang); poll(); });
-      window.addEventListener('tribody-lang', renderSide);
+      window.addEventListener('tribody-lang', () => {
+        if (raw) {
+          latest = usage.decorateSnapshot(raw);
+          scene.update(latest.orbit, latest);
+        }
+        renderSide();
+      });
+      document.addEventListener('tribody-model-change', () => {
+        if (!raw) return;
+        latest = usage.decorateSnapshot(raw);
+        scene.update(latest.orbit, latest);
+        renderSide();
+      });
+      document.addEventListener('tribody-task-choice', () => {
+        poll();
+      });
       document.getElementById('themeBtn').onclick = () => {
         const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
         document.documentElement.dataset.theme = next;

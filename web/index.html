@@ -13,179 +13,441 @@
   <link rel="apple-touch-icon" href="/icon-512.png">
   <link rel="stylesheet" href="/styles.css">
   <script src="/i18n.js" defer></script>
+  <script src="/task-view.js" defer></script>
   <script src="/orbit.js" defer></script>
+  <script src="/model-usage.js" defer></script>
+  <script src="/supervision.js" defer></script>
   <script src="/cockpit.js" defer></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand-group">
-        <img src="/favicon.svg" alt="TriBody icon" class="brand-icon">
-        <div class="wordmark">
-          <span data-i18n="brand">TriBody</span>
-          <small data-i18n="brandSub">Three-Body Agent Cockpit</small>
-        </div>
-        <span id="statusPill" class="status-pill" data-mode="live">
-          <i class="status-dot"></i>
-          <span id="statusText" data-i18n="statusConnecting">Connecting…</span>
-        </span>
-        <span id="readOnlyPill" class="routing-badge" hidden data-i18n="readOnlyBadge">Read-Only LAN</span>
-      </div>
+<body class="has-sidebar orbit-first">
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="ico-overview" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v13A1.5 1.5 0 0 1 9.5 20h-4A1.5 1.5 0 0 1 4 18.5zM13 5.5A1.5 1.5 0 0 1 14.5 4h4A1.5 1.5 0 0 1 20 5.5v7A1.5 1.5 0 0 1 18.5 14h-4A1.5 1.5 0 0 1 13 12.5z"/></symbol>
+    <symbol id="ico-tasks" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1.4 1.4L8 4.8M4 12l1.4 1.4L8 10.8M4 18l1.4 1.4L8 16.8"/></symbol>
+    <symbol id="ico-alert" viewBox="0 0 24 24"><path d="M12 3.8 21 20H3z"/><path d="M12 9v5M12 17.2v.1"/></symbol>
+    <symbol id="ico-accept" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8 12.2 2.7 2.7L16.4 9"/></symbol>
+    <symbol id="ico-decision" viewBox="0 0 24 24"><path d="M6 4v6a4 4 0 0 0 4 4h8"/><path d="m14 10 4 4-4 4"/><path d="M18 4v3"/></symbol>
+    <symbol id="ico-context" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></symbol>
+    <symbol id="ico-automation" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></symbol>
+    <symbol id="ico-cost" viewBox="0 0 24 24"><path d="M4 20V11M9.3 20V6M14.7 20v-6M20 20V3"/></symbol>
+    <symbol id="ico-models" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></symbol>
+    <symbol id="ico-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4.4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4.4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></symbol>
+    <symbol id="ico-log" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></symbol>
+    <symbol id="ico-command" viewBox="0 0 24 24"><path d="M8 4a2.5 2.5 0 1 0 0 5h8a2.5 2.5 0 1 0 0-5v8a2.5 2.5 0 1 0 0 5H8a2.5 2.5 0 1 0 0-5z"/></symbol>
+    <symbol id="ico-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.7"/><path d="M20 4v7h-7"/></symbol>
+    <symbol id="ico-theme" viewBox="0 0 24 24"><path d="M20 13.2A8.5 8.5 0 0 1 10.8 4a8.5 8.5 0 1 0 9.2 9.2Z"/></symbol>
+    <symbol id="ico-hud" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+    <symbol id="ico-lan" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="ico-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="ico-chevron" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="ico-dock" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="ico-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="ico-back" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></symbol>
+  </svg>
 
-      <div class="top-actions">
-        <!-- Zero-permission Web-App Menu-Bar Dropdown -->
-        <div class="menubar-wrap">
-          <button type="button" id="menuBarBtn" class="menubar-pill" aria-expanded="false" aria-controls="menuBarPopover" title="Menu-bar quick HUD (M)">
-            <span id="menuBarSummary" class="menubar-mini-dots"></span>
-            <span class="menubar-caret">▾</span>
-          </button>
-          <section id="menuBarPopover" class="menubar-popover" hidden aria-label="Menu-bar HUD">
-            <div class="menubar-popover-head">
-              <strong id="popoverStatus"></strong>
-              <time id="popoverUpdated"></time>
-            </div>
-            <div id="popoverRings" class="popover-rings"></div>
-            <div id="popoverDecision" class="popover-section" hidden></div>
-            <div id="popoverTasks" class="popover-section"></div>
-            <div class="menubar-popover-foot">
-              <a class="nav-link" href="/orbit" target="_blank" rel="noopener" data-i18n="popoverOpenFull">Open 3D Orbit ↗</a>
-              <a class="nav-link" href="/widget" target="_blank" rel="noopener" data-i18n="popoverPopout">Pop-out HUD ↗</a>
-              <button type="button" id="popoverCalibrate" data-i18n="calibrateBtn">Calibrate</button>
-              <button type="button" id="popoverRefresh" data-i18n="btnRefresh">Refresh</button>
-            </div>
-          </section>
-        </div>
+  <div id="orbitMount"></div>
 
-        <button type="button" id="cmdBtn" data-i18n="btnCmd" title="Command palette">Ctrl+K</button>
-        <button type="button" id="lanBtn" data-i18n="btnLan">iPad / LAN</button>
-        <button type="button" id="demoToggle" class="demo-toggle" aria-pressed="false" data-i18n="btnDemoOff">Live Mode</button>
-        <a class="nav-link" href="/orbit" target="_blank" rel="noopener" data-i18n="btnOrbitFull">3D Orbit ↗</a>
-        <div class="lang-switch" role="group" aria-label="语言 / Language">
-          <button type="button" data-set-lang="zh" aria-pressed="true">中文</button>
-          <button type="button" data-set-lang="en" aria-pressed="false">EN</button>
-        </div>
-        <button type="button" id="themeBtn" data-i18n="btnTheme">Theme</button>
-        <button type="button" id="refreshBtn" data-i18n="btnRefresh">Refresh</button>
-        <button type="button" id="newTaskBtn" class="primary" data-i18n="btnNewTask">+ New Task</button>
-      </div>
+  <aside id="rail" class="rail" aria-label="Main navigation">
+    <div class="rail-top">
+      <a id="railBrand" class="rail-brand" href="/" aria-label="TriBody">
+        <img src="/favicon.svg" alt="" class="brand-icon">
+        <span class="rail-brand-text">TriBody</span>
+      </a>
+      <button type="button" id="railToggle" class="rail-toggle" aria-expanded="false" aria-controls="railNav railDetail" data-tip-i18n="railExpand">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-chevron"></use></svg>
+      </button>
     </div>
-  </header>
 
-  <div class="shell">
-    <nav class="tabs" aria-label="Views">
-      <button type="button" data-tab="overview" aria-pressed="true" data-i18n="tabOverview">Cockpit</button>
-      <button type="button" data-tab="usage" aria-pressed="false" data-i18n="tabUsage">Usage</button>
-      <button type="button" data-tab="setup" aria-pressed="false" data-i18n="tabSetup">Setup &amp; Rules</button>
+    <div class="rail-status">
+      <span id="statusPill" class="status-pill" data-mode="live">
+        <i class="status-dot"></i>
+        <span id="statusText" data-i18n="statusConnecting">Connecting…</span>
+      </span>
+      <button type="button" id="refreshBtn" class="rail-icon-btn" data-tip-i18n="btnRefresh">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-refresh"></use></svg>
+      </button>
+      <span id="readOnlyPill" class="routing-badge" hidden data-i18n="readOnlyBadge">Read-Only LAN</span>
+    </div>
+
+    <nav id="railNav" class="rail-nav" aria-label="Views">
+      <button type="button" class="rail-item" data-rail="overview" aria-pressed="true" data-tip-i18n="tabOverview">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-overview"></use></svg>
+        <span class="rail-label" data-i18n="tabOverview">Overview</span>
+      </button>
+      <button type="button" class="rail-item" data-rail="tasks" data-tip-i18n="tabTasks">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-tasks"></use></svg>
+        <span class="rail-label" data-i18n="tabTasks">Task Center</span>
+      </button>
+      <button type="button" class="rail-item" data-rail="automation" data-tip-i18n="tabAutomation">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-automation"></use></svg>
+        <span class="rail-label" data-i18n="tabAutomation">Automation</span>
+      </button>
+      <div class="rail-group" data-i18n="railAttention">Attention</div>
+      <button type="button" class="rail-item rail-sub" data-rail="anomalies" data-tip-i18n="railAnomalies">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-alert"></use></svg>
+        <span class="rail-label" data-i18n="railAnomalies">Alerts</span>
+        <span class="rail-badge" data-badge="anomalies" hidden></span>
+      </button>
+      <button type="button" class="rail-item rail-sub" data-rail="acceptance" data-tip-i18n="railAcceptance">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-accept"></use></svg>
+        <span class="rail-label" data-i18n="railAcceptance">Acceptance</span>
+        <span class="rail-badge" data-badge="acceptance" hidden></span>
+      </button>
+      <button type="button" class="rail-item rail-sub" data-rail="decisions" data-tip-i18n="railDecisions">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-decision"></use></svg>
+        <span class="rail-label" data-i18n="railDecisions">Decisions</span>
+        <span class="rail-badge" data-badge="decisions" hidden></span>
+      </button>
+      <div class="rail-group" data-i18n="railResources">Resources</div>
+      <button type="button" class="rail-item rail-sub" data-rail="context" data-tip-i18n="railContext">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-context"></use></svg>
+        <span class="rail-label" data-i18n="railContext">Context &amp; quota</span>
+        <span class="rail-badge" data-badge="context" hidden></span>
+      </button>
+      <button type="button" class="rail-item" data-rail="usage" data-tip-i18n="tabUsage">
+        <svg class="rail-ico" aria-hidden="true"><use href="#ico-cost"></use></svg>
+        <span class="rail-label" data-i18n="tabUsage">Usage</span>
+      </button>
     </nav>
 
-    <!-- OVERVIEW / COCKPIT TAB (Supervision-first, zero direct-chat clutter) -->
-    <section id="tab-overview">
-      <header class="hero-header">
-        <div>
-          <p class="hero-kicker" data-i18n="heroKicker">THREE-BODY MULTI-AGENT ORCHESTRATION</p>
-          <h1 data-i18n="heroTitle">See every handoff. Guard every token.</h1>
-        </div>
-        <span class="hero-meta" data-i18n="heroMeta">Quota · Dispatch · 3D Orbit</span>
-      </header>
-
-      <div id="routingBanner" class="routing-banner">
+    <button id="railBack" type="button" hidden>
+      <svg class="rail-ico" aria-hidden="true"><use href="#ico-chevron"></use></svg>
+      <span data-i18n="railReturn">Main menu</span>
+    </button>
+    <section id="railDetail" hidden class="rail-detail" aria-live="polite">
+      <div id="routingBanner" class="rail-routing">
         <span id="routingText"></span>
         <span id="routingTier" class="routing-badge"></span>
       </div>
+      <div id="contextWarn" class="context-warn rail-context-warn" hidden></div>
+      <div class="rail-utility">
+        <button type="button" id="themeBtn" class="rail-icon-btn" data-tip-i18n="btnTheme">
+          <svg class="rail-ico" aria-hidden="true"><use href="#ico-theme"></use></svg>
+          <span class="rail-label" data-i18n="btnTheme">Theme</span>
+        </button>
+        <button type="button" id="logBtn" class="rail-icon-btn" data-tip-i18n="railLogs">
+          <svg class="rail-ico" aria-hidden="true"><use href="#ico-log"></use></svg>
+          <span class="rail-label" data-i18n="railLogs">Activity log</span>
+        </button>
 
-      <section id="quotaGrid" class="quota-grid" aria-label="Quotas"></section>
+        <button type="button" id="demoToggle" class="rail-icon-btn demo-toggle" aria-pressed="false" data-i18n="btnDemoOff">Live Mode</button>
+        <div class="lang-switch rail-lang" role="group" aria-label="语言 / Language">
+          <button type="button" data-set-lang="zh" aria-pressed="true">中</button>
+          <button type="button" data-set-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <button type="button" id="lanBtn" class="rail-icon-btn" data-tip-i18n="btnLan">
+          <svg class="rail-ico" aria-hidden="true"><use href="#ico-lan"></use></svg>
+          <span class="rail-label" data-i18n="btnLan">iPad / LAN</span>
+        </button>
+      </div>
+      <div id="railDetailBody" class="rail-detail-body"></div>
+    </section>
 
-      <div id="orbitMount"></div>
+    <div class="rail-bottom">
+      <div class="rail-bottom-row">
+        <button type="button" id="newTaskBtn" class="rail-item rail-new" data-tip-i18n="btnNewTask">
+          <svg class="rail-ico" aria-hidden="true"><use href="#ico-plus"></use></svg>
+          <span class="rail-label" data-i18n="btnNewTask">New Task</span>
+        </button>
+        <button type="button" class="rail-item rail-settings" data-rail="settings" data-tip-i18n="tabSetup">
+          <svg class="rail-ico" aria-hidden="true"><use href="#ico-settings"></use></svg>
+          <span class="rail-label" data-i18n="tabSetup">Settings</span>
+        </button>
+      </div>
+    </div>
+  </aside>
 
-      <div class="cockpit-grid">
-        <div>
+        <button type="button" id="cmdBtn" hidden class="rail-icon-btn" data-tip-i18n="btnCmd">
+          <svg class="rail-ico" aria-hidden="true"><use href="#ico-command"></use></svg>
+          <span class="rail-label" data-i18n="btnCmd">Ctrl+K</span>
+        </button>
+      <div class="menubar-wrap shortcut-hud">
+        <button type="button" id="menuBarBtn" hidden class="menubar-pill" aria-expanded="false" aria-controls="menuBarPopover" data-tip-i18n="btnMenuBar">
+          <span id="menuBarSummary" class="menubar-mini-dots"></span>
+          <span class="menubar-caret">▾</span>
+        </button>
+        <section id="menuBarPopover" class="menubar-popover" hidden aria-label="Menu-bar HUD">
+          <div class="menubar-popover-head">
+            <strong id="popoverStatus"></strong>
+            <time id="popoverUpdated"></time>
+          </div>
+          <div id="popoverRings" class="popover-rings"></div>
+          <div id="popoverDecision" class="popover-section" hidden></div>
+          <div id="popoverTasks" class="popover-section"></div>
+          <div class="menubar-popover-foot">
+            <a class="nav-link" href="/orbit" target="_blank" rel="noopener" data-i18n="popoverOpenFull">Open TriBody Orbit ↗</a>
+            <a class="nav-link" href="/widget" target="_blank" rel="noopener" data-i18n="popoverPopout">Pop-out HUD ↗</a>
+            <button type="button" id="popoverCalibrate" data-i18n="calibrateBtn">Calibrate</button>
+            <button type="button" id="popoverRefresh" data-i18n="btnRefresh">Refresh</button>
+          </div>
+        </section>
+      </div>
+
+  <section id="quotaGrid" class="quota-grid top-quota-grid" aria-label="Three-body quotas"></section>
+
+  <button type="button" id="dockToggle" class="dock-toggle" aria-expanded="true" aria-controls="rightDock" data-tip-i18n="dockCollapse">
+    <svg class="rail-ico" aria-hidden="true"><use href="#ico-dock"></use></svg>
+    <span class="dock-toggle-label" data-i18n="dockTasks">Tasks</span>
+  </button>
+
+  <aside id="rightDock" class="right-dock" aria-label="Task dock">
+    <section id="currentTaskPanel" class="panel current-task-panel">
+      <div class="panel-head">
+        <h2 id="taskPanelHeading">Current Task</h2>
+        <button type="button" id="currentTaskToggle" aria-controls="currentTaskBody" class="ghost" aria-expanded="true">−</button>
+      </div>
+      <div id="taskScopeBanner" class="task-scope-banner" hidden></div>
+      <div id="currentTaskBody"></div>
+    </section>
+
+    <section id="recentPanel" class="panel recent-panel">
+      <div class="panel-head recent-head">
+        <h2 data-i18n="recentOtherHeading">Recent tasks</h2>
+        <button type="button" id="recentMoreBtn" class="link-btn" data-i18n="recentMore">View all</button>
+      </div>
+      <div id="recentDockBody" class="recent-dock-body"></div>
+    </section>
+  </aside>
+
+  <!-- Workspace dialog keeps the original heavy views reachable without moving the orbit. -->
+  <dialog id="workspaceDialog" class="workspace-dialog">
+    <div class="workspace-head">
+      <h2 id="workspaceTitle"></h2>
+      <button type="button" class="workspace-close" data-close-workspace aria-label="Close">×</button>
+    </div>
+    <div class="workspace-body">
+      <section id="tab-overview" class="workspace-tab">
+        <div class="overview-sections">
+          <div class="overview-main">
+            <section class="panel panel-alert">
+              <div class="panel-head">
+                <h2 data-i18n="anomaliesHeading">Actionable Alerts</h2>
+                <span id="anomalyCount" class="routing-badge"></span>
+              </div>
+              <div id="overviewAnomalies"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2 data-i18n="acceptanceHeading">Waiting for Acceptance</h2>
+              </div>
+              <div id="acceptanceList"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2 data-i18n="recentHeading">Recent Tasks</h2>
+                <span id="taskCount" class="empty-note"></span>
+              </div>
+              <div id="recentTasks"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2 data-i18n="decisionsHeading">Pending Decisions</h2>
+              </div>
+              <div id="decisionsList"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2 data-i18n="contextHeading">Context &amp; Quota Warning</h2>
+              </div>
+              <div id="contextPanel"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-tasks" class="workspace-tab" hidden>
+        <div class="task-center-grid">
           <section class="panel">
             <div class="panel-head">
-              <h2 data-i18n="decisionsHeading">Pending Decisions</h2>
-            </div>
-            <div id="decisionsList"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <h2 data-i18n="tasksHeading">Active &amp; Dispatched Tasks</h2>
-              <span id="taskCount" class="empty-note"></span>
+              <h2 data-i18n="tasksHeading">Tasks</h2>
+              <span id="taskCountCenter" class="empty-note"></span>
             </div>
             <div class="filter-row">
               <div id="statusFilters" class="chip-group"></div>
               <div id="roleFilters" class="chip-group"></div>
+              <select id="projectFilter" class="search-input" aria-label="Project"></select>
               <input id="taskSearch" class="search-input" type="search" data-i18n-ph="filterPlaceholder" placeholder="Filter tasks (/)…">
             </div>
             <div id="tasksList"></div>
           </section>
+          <aside>
+            <section class="panel">
+              <div class="panel-head">
+                <h2 data-i18n="dispatchesHeading">Dispatch &amp; Receipt Feed</h2>
+              </div>
+              <ul id="dispatchesFeed" class="feed-list"></ul>
+            </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2 data-i18n="gatesHeading">Advisor Gate Ledger</h2>
+                <span id="gatesBudget" class="routing-badge"></span>
+              </div>
+              <ul id="gatesFeed" class="feed-list"></ul>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <section id="tab-usage" class="workspace-tab" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="usageHeading">Real Task Cost</h2>
+            <div class="cost-controls">
+              <select id="costTaskSelect" aria-label="Task"></select>
+              <select id="costProjectSelect" aria-label="Project"></select>
+              <button type="button" id="costRefreshBtn" data-i18n="btnRefresh">Refresh</button>
+            </div>
+          </div>
+          <section id="costBrief" class="check-brief" hidden></section>
+          <details id="costBreakdown">
+          <summary data-i18n="costBreakdownLabel">Phase details, projects and recorded costs</summary>
+          <div id="costSummaryCards" class="cost-summary"></div>
+          <div id="costEmpty" class="empty-note" hidden></div>
+          <div class="cost-grid">
+            <div>
+              <h3 class="subhead" data-i18n="costRoleHeading">By role &amp; phase</h3>
+              <div id="costRoleTable" class="table-wrap"></div>
+            </div>
+            <div>
+              <h3 class="subhead" data-i18n="costHistoryHeading">History &amp; projects</h3>
+              <div id="costHistory" class="table-wrap"></div>
+            </div>
+          </div>
+          <h3 class="subhead" data-i18n="costExecutorHeading">By executor (filtered)</h3>
+          <div id="costExecutorTable" class="table-wrap"></div>
+          </details>
         </div>
 
-        <aside>
-          <section class="panel">
-            <div class="panel-head">
-              <h2 data-i18n="dispatchesHeading">Dispatch &amp; Receipt Feed</h2>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="usageDailyHeading">Daily Token History</h2>
+            <div id="usageRangeGroup" class="chip-group">
+              <button type="button" data-days="7" aria-pressed="true" data-i18n="days7">7d</button>
+              <button type="button" data-days="14" aria-pressed="false" data-i18n="days14">14d</button>
+              <button type="button" data-days="30" aria-pressed="false" data-i18n="days30">30d</button>
             </div>
-            <ul id="dispatchesFeed" class="feed-list"></ul>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <h2 data-i18n="gatesHeading">Advisor Gate Ledger</h2>
-              <span id="gatesBudget" class="routing-badge"></span>
-            </div>
-            <ul id="gatesFeed" class="feed-list"></ul>
-          </section>
-        </aside>
-      </div>
-    </section>
-
-    <!-- USAGE ANALYTICS TAB -->
-    <section id="tab-usage" hidden>
-      <div class="panel">
-        <div class="panel-head">
-          <h2 data-i18n="usageHeading">Token Consumption Analytics</h2>
-          <div id="usageRangeGroup" class="chip-group">
-            <button type="button" data-days="7" aria-pressed="true" data-i18n="days7">7d</button>
-            <button type="button" data-days="14" aria-pressed="false" data-i18n="days14">14d</button>
-            <button type="button" data-days="30" aria-pressed="false" data-i18n="days30">30d</button>
+          </div>
+          <div id="usageEmpty" class="empty-note" hidden data-i18n="usageEmpty"></div>
+          <div id="usageCharts" class="charts-grid">
+            <div class="donut-wrap" id="donutWrap"></div>
+            <div class="bars-wrap" id="barsWrap"></div>
           </div>
         </div>
-        <div id="usageEmpty" class="empty-note" hidden data-i18n="usageEmpty"></div>
-        <div id="usageCharts" class="charts-grid">
-          <div class="donut-wrap" id="donutWrap"></div>
-          <div class="bars-wrap" id="barsWrap"></div>
-        </div>
-      </div>
-    </section>
 
-    <!-- SETUP & RULES TAB -->
-    <section id="tab-setup" hidden>
-      <div class="panel">
-        <div class="panel-head">
-          <h2 data-i18n="setupHeading">Interview-First Agent Onboarding</h2>
-          <button type="button" id="copyPromptBtn" class="primary" data-i18n="copyPrompt">Copy Starter Prompt</button>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="costRecordHeading">Supplement measured usage</h2>
+          </div>
+          <p class="empty-note" data-i18n="costRecordLead">Only explicit API/CLI values are treated as measured. Leave a field blank when unknown.</p>
+          <form id="costRecordForm" class="cost-record-form">
+            <label><span data-i18n="fieldTask">Task</span><select name="task_id" required></select></label>
+            <label><span data-i18n="fieldRole">Role</span>
+              <select name="role"><option value="executor">Executor</option><option value="hub">Hub</option><option value="advisor">Supervisor</option></select>
+            </label>
+            <label><span data-i18n="fieldPhase">Phase</span>
+              <select name="phase"><option value="develop">Build</option><option value="verify">Verify</option><option value="rework">Rework</option><option value="other">Other</option></select>
+            </label>
+            <label><span data-i18n="fieldInput">Input</span><input name="input_tokens" type="number" min="0"></label>
+            <label><span data-i18n="fieldCache">Cache read</span><input name="cache_read_tokens" type="number" min="0"></label>
+            <label><span data-i18n="fieldOutput">Output</span><input name="output_tokens" type="number" min="0"></label>
+            <label><span data-i18n="fieldTotal">Total</span><input name="total_tokens" type="number" min="0"></label>
+            <label><span data-i18n="fieldQuotaPct">Quota %</span><input name="quota_pct" type="number" min="0" max="100" step="0.1"></label>
+            <label><span data-i18n="fieldSession">Session</span><input name="session_id" autocomplete="off"></label>
+            <div class="dialog-actions"><button type="submit" class="primary" data-i18n="btnSave">Save</button></div>
+          </form>
         </div>
-        <p class="empty-note" data-i18n="setupLead"></p>
-        <textarea id="starterPromptBox" class="prompt-box" readonly></textarea>
-      </div>
+      </section>
 
-      <div class="panel">
-        <div class="panel-head">
-          <h2 data-i18n="rolesHeading">Customize Your Three Bodies</h2>
-          <button type="button" id="saveRolesBtn" class="primary" data-i18n="saveRoles">Save Role Config</button>
+      <section id="tab-models" class="workspace-tab" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="modelsHeading">Model Usage &amp; Context</h2>
+            <span class="empty-note" data-i18n="modelsLead">Quotas are read from the local collector; no capability or price ranking is inferred.</span>
+          </div>
+          <div id="modelDetailGrid" class="model-detail-grid"></div>
         </div>
-        <p class="empty-note" data-i18n="rolesLead"></p>
-        <form id="rolesForm" class="roles-form-grid"></form>
-      </div>
+        <div class="panel">
+          <div class="panel-head"><h2 data-i18n="contextHeading">Context &amp; Quota Warning</h2></div>
+          <div id="modelContextPanel"></div>
+        </div>
+      </section>
 
-      <div class="panel">
-        <div class="panel-head">
-          <h2 data-i18n="pwaHeading">Install as Zero-Permission Web App</h2>
+      <section id="tab-automation" class="workspace-tab" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="automationHeading">Stop-loss &amp; Auto Acceptance</h2>
+            <span class="routing-badge" data-i18n="alertsOnlyBadge">Alerts only by default</span>
+          </div>
+          <form id="automationForm" class="settings-form">
+            <label class="check-row"><input type="checkbox" name="auto_accept"> <span data-i18n="autoAcceptLabel">Enable automated acceptance using the task's existing allowlisted checks</span></label>
+            <label class="check-row"><input type="checkbox" name="auto_rework"> <span data-i18n="autoReworkLabel">On failure, return to executor automatically (bounded)</span></label>
+            <label><span data-i18n="fieldMaxRetries">Max automatic retries</span><input type="number" name="max_retries" min="0" max="10" step="1"></label>
+            <p class="empty-note" data-i18n="automationSafety">No browser-supplied commands, no paid dispatch, and no invented supervisor review.</p>
+            <div class="dialog-actions">
+              <button type="submit" class="primary" data-i18n="btnSave">Save</button>
+              <button type="button" id="automationRunBtn" data-i18n="runAutomation">Run one acceptance round</button>
+            </div>
+          </form>
+          <div id="automationResults" class="empty-note"></div>
         </div>
-        <p class="empty-note" data-i18n="pwaLead"></p>
-      </div>
-    </section>
-  </div>
+        <div class="panel">
+          <div class="panel-head"><h2 data-i18n="anomaliesHeading">Actionable Alerts</h2></div>
+          <div id="automationAnomalies"></div>
+        </div>
+      </section>
+
+      <section id="tab-setup" class="workspace-tab" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="thresholdsHeading">Monitoring Thresholds</h2>
+            <button type="button" id="saveThresholdsBtn" class="primary" data-i18n="btnSave">Save</button>
+          </div>
+          <p class="empty-note" data-i18n="thresholdsLead">Persisted locally. Defaults only alert; nothing is interrupted automatically.</p>
+          <form id="thresholdForm" class="settings-form">
+            <label><span data-i18n="fieldIdle">Idle without progress (minutes)</span><input type="number" name="idle_minutes" min="1" max="1440" step="1"></label>
+            <label><span data-i18n="fieldRepeat">Repeated same failure (count)</span><input type="number" name="repeat_failure_count" min="1" max="20" step="1"></label>
+            <label><span data-i18n="fieldRework">Consecutive rework (rounds)</span><input type="number" name="consecutive_rework" min="1" max="20" step="1"></label>
+            <label><span data-i18n="fieldOvertime">Duration over estimate (x)</span><input type="number" name="duration_over_estimate" min="1" max="20" step="0.1"></label>
+            <label><span data-i18n="fieldLowQuota">Low quota warning (%)</span><input type="number" name="low_quota_pct" min="0" max="100" step="0.1"></label>
+            <label><span data-i18n="fieldContextPct">Context warning (%)</span><input type="number" name="context_alert_pct" min="10" max="100" step="1"></label>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="setupHeading">Interview-First Agent Onboarding</h2>
+            <button type="button" id="copyPromptBtn" class="primary" data-i18n="copyPrompt">Copy Starter Prompt</button>
+          </div>
+          <p class="empty-note" data-i18n="setupLead"></p>
+          <textarea id="starterPromptBox" class="prompt-box" readonly></textarea>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="rolesHeading">Customize Your Three Bodies</h2>
+            <button type="button" id="saveRolesBtn" class="primary" data-i18n="saveRoles">Save Role Config</button>
+          </div>
+          <p class="empty-note" data-i18n="rolesLead"></p>
+          <form id="rolesForm" class="roles-form-grid"></form>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="pwaHeading">Install as Zero-Permission Web App</h2>
+          </div>
+          <p class="empty-note" data-i18n="pwaLead"></p>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="logDialog" class="workspace-dialog log-dialog">
+    <div class="workspace-head">
+      <h2 data-i18n="railLogs">Activity log</h2>
+      <button type="button" class="workspace-close" data-close-log aria-label="Close">×</button>
+    </div>
+    <div id="logBody" class="workspace-body log-body"></div>
+  </dialog>
 
   <!-- New Task Modal -->
   <dialog id="newTaskDialog">
@@ -197,6 +459,36 @@
       <label><span data-i18n="fieldProject">Project</span>
         <input name="project" value="default">
       </label>
+      <label><span data-i18n="fieldSource">Dispatch source</span>
+        <select name="dispatch_source">
+          <option value="manual" selected>Manual record</option>
+          <option value="codex">Codex → DSH</option>
+          <option value="antigravity">Antigravity → DSH</option>
+          <option value="codex-direct-edit">Codex direct edit (no DSH)</option>
+        </select>
+      </label>
+      <label><span data-i18n="taskCategory">Task category</span>
+        <select id="adviceCategory">
+          <option value="" data-i18n="categoryAuto">Automatic</option>
+          <option value="frontend" data-i18n="categoryFront">Frontend</option>
+          <option value="backend" data-i18n="categoryBack">Backend</option>
+          <option value="batch" data-i18n="categoryBatch">Batch</option>
+        </select>
+      </label>
+      <div class="advice-box" id="dispatchAdvice" hidden></div>
+      <label><span data-i18n="fieldFiles">Files involved (estimate)</span>
+        <input name="files" type="number" min="0" max="500" value="0">
+      </label>
+      <label><span data-i18n="fieldRisk">Risk</span>
+        <select name="risk">
+          <option value="low" selected>Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+      <label><span data-i18n="fieldEstimate">Estimate (minutes)</span>
+        <input name="estimate_minutes" type="number" min="1" max="10000">
+      </label>
       <label><span data-i18n="fieldOwner">Assigned Role</span>
         <select name="owner">
           <option value="hub">Hub</option>
@@ -204,6 +496,7 @@
           <option value="advisor">Advisor</option>
         </select>
       </label>
+      <p id="advisorField" hidden></p>
       <label><span data-i18n="fieldTrack">Routing Track</span>
         <select name="track">
           <option value="track0">Track 0 (Direct)</option>
@@ -273,9 +566,12 @@
   <!-- Task Detail Modal -->
   <dialog id="taskDetailDialog">
     <h2 id="detailHeading" data-i18n="detailTitle">Task Details &amp; Timeline</h2>
+    <section id="taskBrief" class="check-brief" hidden></section>
     <div id="taskDetailBody"></div>
     <div class="dialog-actions">
       <button type="button" id="copyBriefBtn" data-i18n="detailCopyBrief">Copy Brief</button>
+      <button type="button" id="copyHandoffBtn" class="primary" data-i18n="handoffCopy">Copy handoff</button>
+      <button type="button" id="downloadHandoffBtn" data-i18n="handoffDownload">Download .md</button>
       <button type="button" data-close-modal data-i18n="btnClose">Close</button>
     </div>
   </dialog>
@@ -292,7 +588,7 @@
   <!-- Shortcuts Help (?) -->
   <dialog id="helpDialog">
     <h2 data-i18n="shortcutsTitle">Keyboard Shortcuts</h2>
-    <p class="empty-note"><code>1 / 2 / 3</code> Tabs · <code>M</code> Menu-Bar HUD · <code data-i18n="btnCmd">Ctrl+K</code> Command Palette</p>
+    <p class="empty-note"><code>1 / 2 / 3</code> Views · <code>M</code> Menu-Bar HUD · <code data-i18n="btnCmd">Ctrl+K</code> Command Palette</p>
     <p class="empty-note"><code>R</code> Refresh · <code>D</code> Demo Mode · <code>T</code> Theme · <code>N</code> New Task · <code>/</code> Filter</p>
     <div class="dialog-actions">
       <button type="button" data-close-modal data-i18n="btnClose">Close</button>
@@ -300,5 +596,15 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="commandDialog">
+    <h2 id="commandTitle"></h2>
+    <form id="commandForm">
+      <label><span id="commandPrompt"></span><textarea name="plan" rows="5" required></textarea></label>
+      <div class="dialog-actions">
+        <button type="button" data-close-modal data-i18n="btnCancel">取消</button>
+        <button type="submit" class="primary" id="commandSubmit"></button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

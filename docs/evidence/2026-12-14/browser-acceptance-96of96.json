@@ -1,0 +1,2222 @@
+{
+  "schema_version": 1,
+  "kind": "browser_acceptance",
+  "url": "http://127.0.0.1:8791/",
+  "started_at": "2026-12-13T18:10:21.289Z",
+  "finished_at": "2026-12-13T18:10:38.765Z",
+  "browser": {
+    "name": "msedge",
+    "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "protocol": "cdp",
+    "playwright": "not_installed",
+    "node": "v24.22.3"
+  },
+  "sizes": [
+    {
+      "width": 1280,
+      "height": 720
+    },
+    {
+      "width": 1366,
+      "height": 768
+    },
+    {
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "fixture": "synthetic",
+  "viewports": [
+    {
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "ok": true,
+      "checks": {
+        "ids": true,
+        "rendered": true,
+        "fixture_synthetic_applied": true,
+        "rail_default_52": true,
+        "canvas_center_within_1px": true,
+        "no_page_scroll": true,
+        "top_default_collapsed": true,
+        "rail_nav_single_scroll": true,
+        "rail_nav_no_unhandled_overflow": true,
+        "initial_screenshot_bytes": true,
+        "rail_open_224": true,
+        "sidebar_open_keeps_stage_center": true,
+        "sidebar_open_keeps_canvas_center": true,
+        "no_double_scroll": true,
+        "sidebar_closed_keeps_stage_center": true,
+        "top_toggle_exists": true,
+        "top_opens": true,
+        "top_open_keeps_stage_center": true,
+        "esc_closes_top": true,
+        "esc_keeps_stage_center": true,
+        "dock_keeps_stage_center": true,
+        "rail_detail_page_opens": true,
+        "rail_detail_single_scroll": true,
+        "rail_detail_no_unhandled_overflow": true,
+        "rail_detail_keeps_stage_center": true,
+        "esc_returns_main_menu": true,
+        "esc_return_keeps_stage_center": true,
+        "recent_task_exists": true,
+        "recent_detail_opens": true,
+        "recent_list_no_jump": true,
+        "current_panel_no_jump": true,
+        "no_page_errors": true
+      },
+      "failures": [],
+      "fixture": {
+        "expected": "synthetic",
+        "applied": true,
+        "stats": {
+          "enabled": true,
+          "requests": 2,
+          "fulfilled": 2,
+          "bypassed": 0,
+          "failed": 0
+        }
+      },
+      "measurements": {
+        "initial": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1280,
+            "h": 720
+          },
+          "page": {
+            "sw": 1280,
+            "sh": 720,
+            "iw": 1280,
+            "ih": 720
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 694,
+              "scrollH": 694,
+              "clientW": 50,
+              "scrollW": 59,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 502,
+              "scrollH": 502,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1280,
+              "h": 720,
+              "cx": 640,
+              "cy": 360
+            },
+            "width": 1280,
+            "height": 720
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "open": {
+          "ready": "complete",
+          "bodyText": 508,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1280,
+            "h": 720
+          },
+          "page": {
+            "sw": 1280,
+            "sh": 720,
+            "iw": 1280,
+            "ih": 720
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 694,
+              "scrollH": 694,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 503,
+              "scrollH": 503,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1280,
+              "h": 720,
+              "cx": 640,
+              "cy": 360
+            },
+            "width": 1280,
+            "height": 720
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "closed": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1280,
+            "h": 720
+          },
+          "page": {
+            "sw": 1280,
+            "sh": 720,
+            "iw": 1280,
+            "ih": 720
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 694,
+              "scrollH": 694,
+              "clientW": 50,
+              "scrollW": 59,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 502,
+              "scrollH": 502,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1280,
+              "h": 720,
+              "cx": 640,
+              "cy": 360
+            },
+            "width": 1280,
+            "height": 720
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "dock": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1280,
+            "h": 720
+          },
+          "page": {
+            "sw": 1280,
+            "sh": 720,
+            "iw": 1280,
+            "ih": 720
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 694,
+              "scrollH": 694,
+              "clientW": 50,
+              "scrollW": 130,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 502,
+              "scrollH": 502,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1280,
+              "h": 720,
+              "cx": 640,
+              "cy": 360
+            },
+            "width": 1280,
+            "height": 720
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "detailOpen": {
+          "ready": "complete",
+          "bodyText": 559,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1280,
+            "h": 720
+          },
+          "page": {
+            "sw": 1280,
+            "sh": 720,
+            "iw": 1280,
+            "ih": 720
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 694,
+              "scrollH": 694,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 564,
+              "scrollH": 564,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": false,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1280,
+              "h": 720,
+              "cx": 640,
+              "cy": 360
+            },
+            "width": 1280,
+            "height": 720
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "back": {
+          "ready": "complete",
+          "bodyText": 508,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1280,
+            "h": 720
+          },
+          "page": {
+            "sw": 1280,
+            "sh": 720,
+            "iw": 1280,
+            "ih": 720
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 694,
+              "scrollH": 694,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 503,
+              "scrollH": 503,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1280,
+              "h": 720,
+              "cx": 640,
+              "cy": 360
+            },
+            "width": 1280,
+            "height": 720
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "centers": {
+          "initialCanvasError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          },
+          "canvas": {
+            "x": 0,
+            "y": 0,
+            "w": 1280,
+            "h": 720,
+            "cx": 640,
+            "cy": 360
+          }
+        }
+      },
+      "errors": [],
+      "screenshots": {
+        "initial": "1280x720-initial.png",
+        "rail-open": "1280x720-rail-open.png",
+        "rail-closed": "1280x720-rail-closed.png",
+        "top-open": "1280x720-top-open.png",
+        "top-closed": "1280x720-top-closed.png",
+        "dock-collapsed": "1280x720-dock-collapsed.png",
+        "rail-detail": "1280x720-rail-detail.png",
+        "esc-main-menu": "1280x720-esc-main-menu.png",
+        "recent-detail": "1280x720-recent-detail.png"
+      }
+    },
+    {
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "ok": true,
+      "checks": {
+        "ids": true,
+        "rendered": true,
+        "fixture_synthetic_applied": true,
+        "rail_default_52": true,
+        "canvas_center_within_1px": true,
+        "no_page_scroll": true,
+        "top_default_collapsed": true,
+        "rail_nav_single_scroll": true,
+        "rail_nav_no_unhandled_overflow": true,
+        "initial_screenshot_bytes": true,
+        "rail_open_224": true,
+        "sidebar_open_keeps_stage_center": true,
+        "sidebar_open_keeps_canvas_center": true,
+        "no_double_scroll": true,
+        "sidebar_closed_keeps_stage_center": true,
+        "top_toggle_exists": true,
+        "top_opens": true,
+        "top_open_keeps_stage_center": true,
+        "esc_closes_top": true,
+        "esc_keeps_stage_center": true,
+        "dock_keeps_stage_center": true,
+        "rail_detail_page_opens": true,
+        "rail_detail_single_scroll": true,
+        "rail_detail_no_unhandled_overflow": true,
+        "rail_detail_keeps_stage_center": true,
+        "esc_returns_main_menu": true,
+        "esc_return_keeps_stage_center": true,
+        "recent_task_exists": true,
+        "recent_detail_opens": true,
+        "recent_list_no_jump": true,
+        "current_panel_no_jump": true,
+        "no_page_errors": true
+      },
+      "failures": [],
+      "fixture": {
+        "expected": "synthetic",
+        "applied": true,
+        "stats": {
+          "enabled": true,
+          "requests": 4,
+          "fulfilled": 4,
+          "bypassed": 0,
+          "failed": 0
+        }
+      },
+      "measurements": {
+        "initial": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1366,
+            "h": 768
+          },
+          "page": {
+            "sw": 1366,
+            "sh": 768,
+            "iw": 1366,
+            "ih": 768
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 742,
+              "scrollH": 742,
+              "clientW": 50,
+              "scrollW": 59,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 546,
+              "scrollH": 546,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1366,
+              "h": 768,
+              "cx": 683,
+              "cy": 384
+            },
+            "width": 1366,
+            "height": 768
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "open": {
+          "ready": "complete",
+          "bodyText": 508,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1366,
+            "h": 768
+          },
+          "page": {
+            "sw": 1366,
+            "sh": 768,
+            "iw": 1366,
+            "ih": 768
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 742,
+              "scrollH": 742,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 547,
+              "scrollH": 547,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1366,
+              "h": 768,
+              "cx": 683,
+              "cy": 384
+            },
+            "width": 1366,
+            "height": 768
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "closed": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1366,
+            "h": 768
+          },
+          "page": {
+            "sw": 1366,
+            "sh": 768,
+            "iw": 1366,
+            "ih": 768
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 742,
+              "scrollH": 742,
+              "clientW": 50,
+              "scrollW": 59,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 546,
+              "scrollH": 546,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1366,
+              "h": 768,
+              "cx": 683,
+              "cy": 384
+            },
+            "width": 1366,
+            "height": 768
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "dock": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1366,
+            "h": 768
+          },
+          "page": {
+            "sw": 1366,
+            "sh": 768,
+            "iw": 1366,
+            "ih": 768
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 742,
+              "scrollH": 742,
+              "clientW": 50,
+              "scrollW": 130,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 546,
+              "scrollH": 546,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1366,
+              "h": 768,
+              "cx": 683,
+              "cy": 384
+            },
+            "width": 1366,
+            "height": 768
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "detailOpen": {
+          "ready": "complete",
+          "bodyText": 559,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1366,
+            "h": 768
+          },
+          "page": {
+            "sw": 1366,
+            "sh": 768,
+            "iw": 1366,
+            "ih": 768
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 742,
+              "scrollH": 742,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 612,
+              "scrollH": 612,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": false,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1366,
+              "h": 768,
+              "cx": 683,
+              "cy": 384
+            },
+            "width": 1366,
+            "height": 768
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "back": {
+          "ready": "complete",
+          "bodyText": 508,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1366,
+            "h": 768
+          },
+          "page": {
+            "sw": 1366,
+            "sh": 768,
+            "iw": 1366,
+            "ih": 768
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 742,
+              "scrollH": 742,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 547,
+              "scrollH": 547,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1366,
+              "h": 768,
+              "cx": 683,
+              "cy": 384
+            },
+            "width": 1366,
+            "height": 768
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "centers": {
+          "initialCanvasError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          },
+          "canvas": {
+            "x": 0,
+            "y": 0,
+            "w": 1366,
+            "h": 768,
+            "cx": 683,
+            "cy": 384
+          }
+        }
+      },
+      "errors": [],
+      "screenshots": {
+        "initial": "1366x768-initial.png",
+        "rail-open": "1366x768-rail-open.png",
+        "rail-closed": "1366x768-rail-closed.png",
+        "top-open": "1366x768-top-open.png",
+        "top-closed": "1366x768-top-closed.png",
+        "dock-collapsed": "1366x768-dock-collapsed.png",
+        "rail-detail": "1366x768-rail-detail.png",
+        "esc-main-menu": "1366x768-esc-main-menu.png",
+        "recent-detail": "1366x768-recent-detail.png"
+      }
+    },
+    {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "ok": true,
+      "checks": {
+        "ids": true,
+        "rendered": true,
+        "fixture_synthetic_applied": true,
+        "rail_default_52": true,
+        "canvas_center_within_1px": true,
+        "no_page_scroll": true,
+        "top_default_collapsed": true,
+        "rail_nav_single_scroll": true,
+        "rail_nav_no_unhandled_overflow": true,
+        "initial_screenshot_bytes": true,
+        "rail_open_224": true,
+        "sidebar_open_keeps_stage_center": true,
+        "sidebar_open_keeps_canvas_center": true,
+        "no_double_scroll": true,
+        "sidebar_closed_keeps_stage_center": true,
+        "top_toggle_exists": true,
+        "top_opens": true,
+        "top_open_keeps_stage_center": true,
+        "esc_closes_top": true,
+        "esc_keeps_stage_center": true,
+        "dock_keeps_stage_center": true,
+        "rail_detail_page_opens": true,
+        "rail_detail_single_scroll": true,
+        "rail_detail_no_unhandled_overflow": true,
+        "rail_detail_keeps_stage_center": true,
+        "esc_returns_main_menu": true,
+        "esc_return_keeps_stage_center": true,
+        "recent_task_exists": true,
+        "recent_detail_opens": true,
+        "recent_list_no_jump": true,
+        "current_panel_no_jump": true,
+        "no_page_errors": true
+      },
+      "failures": [],
+      "fixture": {
+        "expected": "synthetic",
+        "applied": true,
+        "stats": {
+          "enabled": true,
+          "requests": 6,
+          "fulfilled": 6,
+          "bypassed": 0,
+          "failed": 0
+        }
+      },
+      "measurements": {
+        "initial": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1920,
+            "h": 1080
+          },
+          "page": {
+            "sw": 1920,
+            "sh": 1080,
+            "iw": 1920,
+            "ih": 1080
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 1054,
+              "scrollH": 1054,
+              "clientW": 50,
+              "scrollW": 59,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 858,
+              "scrollH": 858,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1920,
+              "h": 1080,
+              "cx": 960,
+              "cy": 540
+            },
+            "width": 1920,
+            "height": 1080
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "open": {
+          "ready": "complete",
+          "bodyText": 508,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1920,
+            "h": 1080
+          },
+          "page": {
+            "sw": 1920,
+            "sh": 1080,
+            "iw": 1920,
+            "ih": 1080
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 1054,
+              "scrollH": 1054,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 859,
+              "scrollH": 859,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1920,
+              "h": 1080,
+              "cx": 960,
+              "cy": 540
+            },
+            "width": 1920,
+            "height": 1080
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "closed": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1920,
+            "h": 1080
+          },
+          "page": {
+            "sw": 1920,
+            "sh": 1080,
+            "iw": 1920,
+            "ih": 1080
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 1054,
+              "scrollH": 1054,
+              "clientW": 50,
+              "scrollW": 59,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 858,
+              "scrollH": 858,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1920,
+              "h": 1080,
+              "cx": 960,
+              "cy": 540
+            },
+            "width": 1920,
+            "height": 1080
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "dock": {
+          "ready": "complete",
+          "bodyText": 450,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1920,
+            "h": 1080
+          },
+          "page": {
+            "sw": 1920,
+            "sh": 1080,
+            "iw": 1920,
+            "ih": 1080
+          },
+          "rail": {
+            "w": 52,
+            "info": {
+              "clientH": 1054,
+              "scrollH": 1054,
+              "clientW": 50,
+              "scrollW": 130,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 858,
+              "scrollH": 858,
+              "clientW": 34,
+              "scrollW": 34,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1920,
+              "h": 1080,
+              "cx": 960,
+              "cy": 540
+            },
+            "width": 1920,
+            "height": 1080
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "detailOpen": {
+          "ready": "complete",
+          "bodyText": 559,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1920,
+            "h": 1080
+          },
+          "page": {
+            "sw": 1920,
+            "sh": 1080,
+            "iw": 1920,
+            "ih": 1080
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 1054,
+              "scrollH": 1054,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 924,
+              "scrollH": 924,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": false,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1920,
+              "h": 1080,
+              "cx": 960,
+              "cy": 540
+            },
+            "width": 1920,
+            "height": 1080
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "back": {
+          "ready": "complete",
+          "bodyText": 508,
+          "fixtureMarker": true,
+          "viewport": {
+            "w": 1920,
+            "h": 1080
+          },
+          "page": {
+            "sw": 1920,
+            "sh": 1080,
+            "iw": 1920,
+            "ih": 1080
+          },
+          "rail": {
+            "w": 224,
+            "info": {
+              "clientH": 1054,
+              "scrollH": 1054,
+              "clientW": 222,
+              "scrollW": 231,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": true,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": true
+            },
+            "scrollRegions": []
+          },
+          "railNav": {
+            "hidden": false,
+            "visible": true,
+            "info": {
+              "clientH": 859,
+              "scrollH": 859,
+              "clientW": 198,
+              "scrollW": 198,
+              "overflowY": "visible",
+              "overflowX": "visible",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "detail": {
+            "hidden": true,
+            "visible": false,
+            "info": {
+              "clientH": 0,
+              "scrollH": 0,
+              "clientW": 0,
+              "scrollW": 0,
+              "overflowY": "auto",
+              "overflowX": "hidden",
+              "scrollableY": false,
+              "scrollableX": false,
+              "contentOverflowY": false,
+              "contentOverflowX": false,
+              "unhandledOverflowY": false,
+              "unhandledOverflowX": false
+            },
+            "scrollRegions": []
+          },
+          "railBackHidden": true,
+          "railScrollRegionCount": 0,
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          },
+          "canvas": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1920,
+              "h": 1080,
+              "cx": 960,
+              "cy": 540
+            },
+            "width": 1920,
+            "height": 1080
+          },
+          "canvasCenterError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "topCollapsed": true,
+          "topCardCount": 3,
+          "topToggleExists": true,
+          "ids": {
+            "rail": true,
+            "railToggle": true,
+            "railDetail": true,
+            "dockToggle": true
+          }
+        },
+        "centers": {
+          "initialCanvasError": {
+            "dx": 0,
+            "dy": 0
+          },
+          "stage": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          },
+          "canvas": {
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "cx": 960,
+            "cy": 540
+          }
+        }
+      },
+      "errors": [],
+      "screenshots": {
+        "initial": "1920x1080-initial.png",
+        "rail-open": "1920x1080-rail-open.png",
+        "rail-closed": "1920x1080-rail-closed.png",
+        "top-open": "1920x1080-top-open.png",
+        "top-closed": "1920x1080-top-closed.png",
+        "dock-collapsed": "1920x1080-dock-collapsed.png",
+        "rail-detail": "1920x1080-rail-detail.png",
+        "esc-main-menu": "1920x1080-esc-main-menu.png",
+        "recent-detail": "1920x1080-recent-detail.png"
+      }
+    }
+  ],
+  "passed": 96,
+  "failed": 0,
+  "skipped": 0,
+  "ignored_browser_flags": [],
+  "status": "passed",
+  "warnings": [
+    "edge_cleanup_timeout"
+  ],
+  "not_supervisor_review": true,
+  "fixture_stats": {
+    "enabled": true,
+    "requests": 6,
+    "fulfilled": 6,
+    "bypassed": 0,
+    "failed": 0
+  }
+}

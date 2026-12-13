@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
-import tempfile
 import threading
 import urllib.request
+import uuid
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -41,8 +42,11 @@ def _post_json(url: str, payload: dict) -> dict:
 
 
 def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="tribody-verify-") as tmp:
-        tmp_path = Path(tmp)
+    tmp_root = ROOT / ".tmp-tests"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmp_path = tmp_root / f"tribody-verify-{uuid.uuid4().hex[:10]}"
+    tmp_path.mkdir()
+    try:
         app = TriBodyApp(tmp_path, demo_mode=False)
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
         port = server.server_address[1]
@@ -108,6 +112,8 @@ def main() -> int:
         finally:
             server.shutdown()
             server.server_close()
+    finally:
+        shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 if __name__ == "__main__":

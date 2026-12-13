@@ -5,6 +5,7 @@ data/*
 .tribody/
 *.env
 .env*
+.tmp-tests/
 
 # Python artifacts
 __pycache__/
@@ -24,3 +25,10 @@ Thumbs.db
 .idea/
 *.swp
 *.log
+
+# Local model-metrics collector output (live local usage; never commit)
+web/model-metrics.json
+web/.model-metrics.json.*.tmp
+
+# Local scratch (agent screenshots / probes)
+tmp-frontend-check/

@@ -2,6 +2,14 @@
 
 TriBody is a three-body multi-agent orchestration cockpit and 3D orbital telemetry visualizer.
 
+## Dispatching work in an existing dual-hub workspace
+
+When the user assigns work to DSH, use the project's dispatch entry for the conversation that received the request. Keep the same task ID for follow-up work on that assignment.
+
+- From Antigravity with Neon, use `bin\neon-dispatch.cmd` with `--prompt-file` and the brief's absolute path. This records Neon as Hub and assigns Astra and Opus as supervisors.
+- From Codex with Astra, use `python -m tribody dispatch --exec dsh --initiator codex --run --wait` with `--prompt-file` and the brief's absolute path. This records Astra as Hub and assigns Carbon and Opus as supervisors.
+- Report milestones through `tribody task update` with the task ID and `--report`. Keep each update to one public outcome or next check. Record a supervisor review only when that review actually happened.
+
 ## Core Onboarding Rule: 4-Step Protocol
 
 When a user sends a short one-liner (e.g. *"帮我按照 TriBody-Agents 配置三体多 Agent 系统"* or *"Set up TriBody Agents from https://github.com/AFangTeam/TriBody-Agents"*), **never ask them for a longer prompt and never write personal rules or overwrite `data/config.json` before interviewing them**. Follow [docs/AGENT_START.md](docs/AGENT_START.md) and [docs/WORKFLOW_INTERVIEW.md](docs/WORKFLOW_INTERVIEW.md) automatically:

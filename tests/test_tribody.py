@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import contextlib
 import json
 import os
+import shutil
 import sys
 import subprocess
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -20,25 +23,45 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from tribody.collectors import InboxCollector, collect_local_sessions_metadata
-from tribody.config import load_config
+from tribody.config import load_config, save_config
 from tribody.demo import build_demo_snapshot, build_demo_tokens
 from tribody.executor import dispatch_to_executor
 from tribody.orbit import project_orbit
 from tribody.routing import evaluate_routing, reserve_advisor_gate
 from tribody.server import TriBodyApp, make_handler
 from tribody.store import TriBodyStore
+from tribody.task_scope import (
+    derive_task_scope,
+    normalize_initiator,
+    supervisor_review,
+    task_progress,
+)
 from tribody.verify import create_receipt, verify_receipt
+
+_TMP_ROOT = Path(__file__).resolve().parent.parent / ".tmp-tests"
+
+
+@contextlib.contextmanager
+def local_temp_dir():
+    """Plain checkout-local scratch dir; confined runners deny tempfile DACLs."""
+    _TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    path = _TMP_ROOT / f"tribody-{uuid.uuid4().hex[:10]}"
+    path.mkdir()
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 class TriBodyCoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.data_dir = Path(self._tmp.name)
+        self._tmp = local_temp_dir()
+        self.data_dir = self._tmp.__enter__()
         self.store = TriBodyStore(self.data_dir)
         self.config = load_config(self.data_dir)
 
     def tearDown(self) -> None:
-        self._tmp.cleanup()
+        self._tmp.__exit__(None, None, None)
 
     def test_dynamic_routing_tiers(self) -> None:
         now = dt.datetime.now(dt.timezone.utc)
@@ -218,7 +241,7 @@ if (-not $failed) { throw "Empty stubs must fail" }
         for user in ("Jane Doe", "someone", "Public-person"):
             self.assertIsNotNone(pattern.search(prefix + user + chr(92)))
         self.assertTrue({".cmd", ".bat"} <= audit.TEXT_SUFFIXES)
-        with tempfile.TemporaryDirectory() as tmp:
+        with local_temp_dir() as tmp:
             for suffix in (".cmd", ".bat"):
                 Path(tmp, "leak" + suffix).write_text(prefix + "someone" + chr(92), encoding="utf-8")
             with patch.object(audit, "ROOT", Path(tmp)), patch("builtins.print"):
@@ -692,6 +715,416 @@ if (-not $failed) { throw "Empty stubs must fail" }
         for src in (cockpit_js, orbit_html, widget_js):
             self.assertIn("visibilitychange", src)
             self.assertIn("document.hidden", src)
+
+    def test_codex_direct_dispatch_is_task_scoped_and_restores_after_done(self) -> None:
+        save_config(self.data_dir, {
+            "roles": {
+                "hub": {"provider": "Neon"},
+                "executor": {"provider": "DSH"},
+                "advisor": {"provider": "Astra + Opus"},
+            },
+            "executors": {
+                "dsh": {
+                    "command": [sys.executable, "-c", "print('direct dsh completed')"],
+                    "timeout_seconds": 30,
+                    "max_log_bytes": 4096,
+                }
+            },
+        })
+        self.store.set_quota("hub", remaining_pct=88.0)
+        self.store.set_quota("executor", remaining_pct=66.0)
+        self.store.set_quota("advisor", remaining_pct=77.0)
+        config_before = (self.data_dir / "config.json").read_bytes()
+
+        normal = self.store.create_task("ordinary task", owner="executor", project="normal")
+        normal_before = next(t for t in self.store.get_tasks() if t["task_id"] == normal["task_id"])
+        self.store.record_dispatch("hub", "executor", "historical handoff without initiator")
+        historical = self.store.get_dispatches(limit=1)[0]
+        self.assertNotIn("initiator", historical)
+
+        result = dispatch_to_executor(
+            self.store,
+            "dsh",
+            "Codex direct task",
+            workspace=self.data_dir,
+            execute=True,
+            wait=True,
+            initiator="codex",
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "done_unverified")
+        self.assertEqual(result["initiator"], "codex")
+
+        tasks = self.store.get_tasks()
+        direct = next(t for t in tasks if t["task_id"] == result["task_id"])
+        normal_after = next(t for t in tasks if t["task_id"] == normal["task_id"])
+        self.assertEqual(direct["initiator"], "codex")
+        self.assertEqual(direct["executor"], "dsh")
+        self.assertEqual(direct["status"], "review")
+        self.assertEqual(direct["supervisor_review"]["status"], "pending")
+        self.assertFalse(direct["supervisor_review"].get("evidence"))
+        self.assertEqual(normal_before, normal_after)
+
+        dispatches = self.store.get_dispatches(limit=8)
+        direct_events = [d for d in dispatches if d.get("task_id") == result["task_id"]]
+        self.assertTrue(direct_events)
+        self.assertTrue(all(d.get("initiator") == "codex" for d in direct_events))
+        self.assertTrue(any(d["kind"] == "receipt" and d.get("initiator") == "codex" for d in direct_events))
+
+        snap = {
+            "is_demo": False,
+            "config": self.store.get_config(),
+            "quotas": self.store.get_quotas(),
+            "tasks": tasks,
+            "sessions": self.store.get_sessions(),
+            "dispatches": dispatches,
+            "routing": {},
+        }
+        orbit = project_orbit(snap)
+        scope = orbit["task_scope"]
+        self.assertTrue(scope["active"])
+        self.assertEqual(scope["task_id"], result["task_id"])
+        self.assertEqual(scope["label_zh"], "仅本次任务")
+        self.assertFalse(scope["supervisor_review"]["reviewed"])
+        by_id = {n["id"]: n for n in orbit["nodes"]}
+
+        # The transient Codex-dispatch hub is Astra and must not borrow Neon quota.
+        self.assertEqual(by_id["hub"]["provider"], "Astra")
+        self.assertTrue(by_id["hub"]["task_scoped"])
+        self.assertIsNone(by_id["hub"]["remaining_pct"])
+        self.assertFalse(by_id["hub"]["quota_applicable"])
+        self.assertEqual(by_id["hub"]["source"], "task_scoped")
+        self.assertIsNone(by_id["executor"]["remaining_pct"])
+        self.assertEqual(by_id["executor"]["provider"], "DeepSeek")
+        self.assertEqual(by_id["advisor"]["name"], "Supervisors")
+        self.assertEqual(by_id["advisor"]["provider"], "Carbon + Opus")
+        self.assertEqual(by_id["advisor"]["remaining_pct"], 77.0)
+        self.assertEqual(by_id["advisor"]["quota_owner"], "Opus")
+        self.assertEqual(by_id["advisor"]["review_status"], "pending")
+        self.assertFalse(by_id["advisor"]["reviewed"])
+        self.assertTrue(any(s.get("task_id") == result["task_id"] for s in by_id["executor"]["satellites"]))
+
+        # Ending the task restores the configured view and the real Neon quota.
+        self.store.update_task(result["task_id"], status="done")
+        orbit_after = project_orbit({**snap, "tasks": self.store.get_tasks()})
+        self.assertFalse(orbit_after["task_scope"]["active"])
+        hub_after = next(n for n in orbit_after["nodes"] if n["id"] == "hub")
+        self.assertEqual(hub_after["provider"], "Neon")
+        self.assertEqual(hub_after["remaining_pct"], 88.0)
+        self.assertEqual((self.data_dir / "config.json").read_bytes(), config_before)
+
+    def test_codex_direct_failure_restores_scope_and_review_stays_pending(self) -> None:
+        save_config(self.data_dir, {
+            "roles": {
+                "hub": {"provider": "Neon"},
+                "executor": {"provider": "DSH"},
+                "advisor": {"provider": "Astra + Opus"},
+            },
+            "executors": {
+                "dsh": {
+                    "command": [sys.executable, "-c", "raise SystemExit(1)"],
+                    "timeout_seconds": 30,
+                    "max_log_bytes": 4096,
+                }
+            },
+        })
+        self.store.set_quota("hub", remaining_pct=55.0)
+        result = dispatch_to_executor(
+            self.store,
+            "dsh",
+            "Codex direct failure",
+            workspace=self.data_dir,
+            execute=True,
+            wait=True,
+            initiator="codex",
+        )
+        self.assertFalse(result["ok"])
+        task = next(t for t in self.store.get_tasks() if t["task_id"] == result["task_id"])
+        self.assertEqual(task["status"], "blocked")
+        self.assertEqual(task["supervisor_review"]["status"], "pending")
+        orbit = project_orbit({
+            "is_demo": False,
+            "config": self.store.get_config(),
+            "quotas": self.store.get_quotas(),
+            "tasks": self.store.get_tasks(),
+            "sessions": self.store.get_sessions(),
+            "dispatches": self.store.get_dispatches(limit=8),
+            "routing": {},
+        })
+        self.assertFalse(orbit["task_scope"]["active"])
+        hub = next(n for n in orbit["nodes"] if n["id"] == "hub")
+        self.assertEqual(hub["provider"], "Neon")
+        self.assertEqual(hub["remaining_pct"], 55.0)
+
+        # A passing executor receipt is self-verification, never supervisor approval.
+        review_task = self.store.create_task(
+            "receipt only", owner="executor", status="review", initiator="codex", executor="dsh"
+        )
+        self.store.update_task(review_task["task_id"], receipt_verified=True)
+        refreshed = next(t for t in self.store.get_tasks() if t["task_id"] == review_task["task_id"])
+        self.assertTrue(refreshed["receipt_verified"])
+        review = supervisor_review(refreshed)
+        self.assertEqual(review["status"], "pending")
+        self.assertFalse(review["reviewed"])
+
+    def test_task_scope_selection_does_not_mutate_other_tasks(self) -> None:
+        tasks = [
+            {
+                "task_id": "T-OLD",
+                "title": "old direct",
+                "initiator": "codex",
+                "executor": "dsh",
+                "status": "in_progress",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "supervisor_review": {"status": "pending", "reviewers": ["Opus", "Carbon"]},
+            },
+            {
+                "task_id": "T-NEW",
+                "title": "new direct review",
+                "initiator": "codex",
+                "executor": "dsh",
+                "status": "review",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "supervisor_review": {"status": "pending", "reviewers": ["Opus", "Carbon"]},
+            },
+            {
+                "task_id": "T-NORMAL",
+                "title": "normal",
+                "owner": "executor",
+                "status": "review",
+                "updated_at": "2026-01-03T00:00:00Z",
+            },
+        ]
+        before = json.loads(json.dumps(tasks))
+        scope = derive_task_scope(tasks)
+        self.assertTrue(scope["active"])
+        # Executing tasks win over an older review task by default.
+        self.assertEqual(scope["task_id"], "T-OLD")
+        self.assertEqual(tasks, before)
+
+    def test_dual_hub_sources_switch_and_progress_bands(self) -> None:
+        codex = {
+            "task_id": "T-CODEX",
+            "title": "Codex direct build",
+            "initiator": "codex",
+            "executor": "dsh",
+            "status": "in_progress",
+            "stage": "execute",
+            "progress": 55,
+            "rework_count": 0,
+            "updated_at": "2026-02-01T10:00:00Z",
+            "created_at": "2026-02-01T09:00:00Z",
+            "events": [
+                {"at": "2026-02-01T09:00:00Z", "kind": "created", "detail": "Created on track2 (executor)"},
+                {"at": "2026-02-01T09:01:00Z", "kind": "dispatch", "text": "调度开始 · codex → DeepSeek"},
+                {"at": "2026-02-01T09:30:00Z", "kind": "report", "text": "阶段结论 · 核心接口已完成"},
+            ],
+            "supervisor_review": {"status": "pending", "reviewers": ["Carbon", "Opus"], "evidence": None},
+        }
+        antigravity = {
+            "task_id": "T-NEON",
+            "title": "Neon dispatched build",
+            "initiator": "antigravity",
+            "executor": "dsh",
+            "status": "in_progress",
+            "stage": "execute",
+            "progress": 75,
+            "rework_count": 0,
+            "updated_at": "2026-02-01T11:00:00Z",
+            "created_at": "2026-02-01T10:30:00Z",
+            "events": [
+                {"at": "2026-02-01T10:30:00Z", "kind": "created", "detail": "Created on track2 (executor)"},
+                {"at": "2026-02-01T10:31:00Z", "kind": "dispatch", "text": "调度开始 · antigravity → DeepSeek"},
+            ],
+            "supervisor_review": {"status": "pending", "reviewers": ["Astra", "Opus"], "evidence": None},
+        }
+        tasks = [codex, antigravity]
+        before = json.loads(json.dumps(tasks))
+
+        # Default: most recent executing task (Neon source).
+        scope = derive_task_scope(tasks)
+        self.assertEqual(scope["task_id"], "T-NEON")
+        self.assertEqual(scope["initiator"], "antigravity")
+        self.assertEqual(scope["hub_model"], "Neon")
+        self.assertEqual(scope["roles"]["hub"]["provider"], "Neon")
+        self.assertEqual(scope["roles"]["executor"]["provider"], "DeepSeek")
+        self.assertEqual(scope["roles"]["advisor"]["provider"], "Astra + Opus")
+        self.assertEqual(scope["supervisor_review"]["reviewers"], ["Astra", "Opus"])
+        self.assertEqual(scope["progress"]["phase"], "selftest")
+        self.assertEqual(scope["progress"]["pct"], 75)
+        self.assertEqual(len(scope["active_tasks"]), 2)
+
+        # Explicit switch: Codex source keeps its own Hub and supervisors.
+        codex_scope = derive_task_scope(tasks, selected_task_id="T-CODEX")
+        self.assertEqual(codex_scope["task_id"], "T-CODEX")
+        self.assertEqual(codex_scope["hub_model"], "Astra")
+        self.assertEqual(codex_scope["roles"]["hub"]["provider"], "Astra")
+        self.assertEqual(codex_scope["roles"]["advisor"]["provider"], "Carbon + Opus")
+        self.assertEqual(codex_scope["supervisor_review"]["reviewers"], ["Carbon", "Opus"])
+        self.assertEqual(codex_scope["progress"]["phase"], "develop")
+        self.assertEqual(codex_scope["progress"]["pct"], 55)
+        self.assertEqual(len(codex_scope["progress"]["last_3"]), 3)
+        self.assertEqual(tasks, before)
+
+        # Completed selection falls back to another active task.
+        tasks[1]["status"] = "done"
+        fallback = derive_task_scope(tasks, selected_task_id="T-NEON")
+        self.assertEqual(fallback["task_id"], "T-CODEX")
+        self.assertEqual(fallback["initiator"], "codex")
+
+        # Stage bands are estimates from real state, never wall-clock inflation.
+        self.assertEqual(task_progress({"status": "in_progress", "stage": "intake"})["pct"], 5)
+        self.assertEqual(task_progress({"status": "in_progress", "stage": "plan"})["pct"], 15)
+        self.assertEqual(task_progress({"status": "in_progress", "stage": "execute", "progress": 40})["pct"], 40)
+        self.assertEqual(task_progress({"status": "in_progress", "stage": "execute", "progress": 78})["phase"], "selftest")
+        review = task_progress({"status": "review", "stage": "review", "progress": 99})
+        self.assertGreaterEqual(review["pct"], 85)
+        self.assertLessEqual(review["pct"], 99)
+        self.assertEqual(task_progress({"status": "done", "stage": "done", "progress": 99})["pct"], 100)
+        rework = task_progress({"status": "in_progress", "stage": "execute", "progress": 50, "rework_count": 1})
+        self.assertEqual(rework["phase"], "rework")
+        self.assertTrue(rework["is_rework"])
+
+        # Evidence-backed review is explicit; assignment alone is not reviewed.
+        reviewed = dict(codex)
+        reviewed["supervisor_review"] = {"status": "reviewed", "reviewers": ["Carbon", "Opus"], "evidence": "API 与测试通过"}
+        self.assertTrue(supervisor_review(reviewed)["reviewed"])
+        self.assertFalse(supervisor_review(codex)["reviewed"])
+
+    def test_neon_alias_persists_as_antigravity_and_review_needs_evidence(self) -> None:
+        self.assertEqual(normalize_initiator("neon"), "antigravity")
+        task = self.store.create_task(
+            "Neon dispatched task",
+            owner="executor",
+            initiator="neon",
+            executor="dsh",
+        )
+        self.assertEqual(task["initiator"], "antigravity")
+        self.assertEqual(task["supervisor_review"]["reviewers"], ["Astra", "Opus"])
+
+        event = self.store.record_dispatch(
+            "hub", "executor", "Neon dispatch", task_id=task["task_id"], initiator="neon"
+        )
+        self.assertEqual(event["initiator"], "antigravity")
+        self.assertEqual(self.store.get_dispatches(limit=1)[0]["initiator"], "antigravity")
+
+        with self.assertRaises(ValueError):
+            self.store.record_supervisor_review(task["task_id"], evidence="   ")
+        revised = self.store.record_supervisor_review(task["task_id"], evidence="公开结论：验收通过")
+        self.assertEqual(revised["supervisor_review"]["status"], "reviewed")
+        self.assertEqual(revised["supervisor_review"]["evidence"], "公开结论：验收通过")
+        self.assertEqual(revised["supervisor_review"]["reviewers"], ["Astra", "Opus"])
+
+        reported = self.store.update_task(
+            task["task_id"], stage="review", progress=89, report="自测通过，等待验收"
+        )
+        self.assertEqual(reported["public_stage_note"], "自测通过，等待验收")
+        self.assertTrue(any("自测通过" in ev.get("text", "") for ev in reported["events"]))
+
+    def test_antigravity_dispatch_runs_with_real_origin(self) -> None:
+        save_config(self.data_dir, {
+            "executors": {
+                "dsh": {
+                    "command": [sys.executable, "-c", "print('neon dsh completed')"],
+                    "timeout_seconds": 30,
+                    "max_log_bytes": 4096,
+                }
+            },
+        })
+        result = dispatch_to_executor(
+            self.store,
+            "dsh",
+            "Neon direct task",
+            workspace=self.data_dir,
+            execute=True,
+            wait=True,
+            initiator="neon",
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["initiator"], "antigravity")
+        task = next(t for t in self.store.get_tasks() if t["task_id"] == result["task_id"])
+        self.assertEqual(task["initiator"], "antigravity")
+        self.assertEqual(task["executor"], "dsh")
+        self.assertTrue(any(ev.get("kind") == "dispatch" for ev in task["events"]))
+        events = [d for d in self.store.get_dispatches(limit=8) if d.get("task_id") == result["task_id"]]
+        self.assertTrue(events)
+        self.assertTrue(all(d.get("initiator") == "antigravity" for d in events))
+
+    def test_cli_initiator_passthrough_and_default(self) -> None:
+        from tribody.__main__ import main
+        with patch('tribody.__main__._configure_console_utf8'), patch('builtins.print'), patch(
+            'tribody.__main__.dispatch_to_executor', return_value={'ok': True}
+        ) as dispatch:
+            self.assertEqual(main([
+                '--data-dir', str(self.data_dir), 'dispatch', '--exec', 'dsh', '--run',
+                '--initiator', 'codex', 'direct task',
+            ]), 0)
+        self.assertEqual(dispatch.call_args.kwargs['initiator'], 'codex')
+
+        with patch('tribody.__main__._configure_console_utf8'), patch('builtins.print'), patch(
+            'tribody.__main__.dispatch_to_executor', return_value={'ok': True}
+        ) as dispatch:
+            self.assertEqual(main([
+                '--data-dir', str(self.data_dir), 'dispatch', '--exec', 'dsh', '--run',
+                '--initiator', 'neon', 'neon direct task',
+            ]), 0)
+        self.assertEqual(dispatch.call_args.kwargs['initiator'], 'neon')
+
+        with patch('tribody.__main__._configure_console_utf8'), patch('builtins.print'), patch(
+            'tribody.__main__.dispatch_to_executor', return_value={'ok': True}
+        ) as dispatch:
+            self.assertEqual(main([
+                '--data-dir', str(self.data_dir), 'dispatch', '--exec', 'dsh', '--run', 'normal task',
+            ]), 0)
+        self.assertIsNone(dispatch.call_args.kwargs['initiator'])
+
+    def test_server_snapshot_exposes_task_scope_without_writing_config(self) -> None:
+        app = TriBodyApp(self.data_dir)
+        config_path = self.data_dir / "config.json"
+        before = config_path.read_bytes()
+        task = app.store.create_task(
+            "server scope", owner="executor", status="in_progress", initiator="codex", executor="dsh"
+        )
+        neon_task = app.store.create_task(
+            "server neon scope", owner="executor", status="in_progress", initiator="antigravity", executor="dsh"
+        )
+        snap = app.snapshot(force_demo=False)
+        self.assertTrue(snap["task_scope"]["active"])
+        self.assertTrue(snap["orbit"]["task_scope"]["active"])
+        codex_snap = app.snapshot(force_demo=False, task_id=task["task_id"])
+        self.assertEqual(codex_snap["task_scope"]["task_id"], task["task_id"])
+        self.assertEqual(codex_snap["task_scope"]["hub_model"], "Astra")
+        neon_snap = app.snapshot(force_demo=False, task_id=neon_task["task_id"])
+        self.assertEqual(neon_snap["task_scope"]["task_id"], neon_task["task_id"])
+        self.assertEqual(neon_snap["task_scope"]["hub_model"], "Neon")
+        self.assertEqual(config_path.read_bytes(), before)
+
+    def test_task_scope_frontend_wiring(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        cockpit_js = (root / "web" / "cockpit.js").read_text(encoding="utf-8")
+        orbit_js = (root / "web" / "orbit.js").read_text(encoding="utf-8")
+        orbit_html = (root / "web" / "orbit.html").read_text(encoding="utf-8")
+        index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("taskScopeBanner", index_html)
+        self.assertIn("renderTaskScope", cockpit_js)
+        self.assertIn("task_scope", cockpit_js)
+        self.assertIn("task_scope", orbit_js)
+        self.assertIn("orbit-scope-badge", orbit_js)
+        self.assertIn("Carbon + Opus", cockpit_js + orbit_js + orbit_html)
+        self.assertIn("Astra + Opus", cockpit_js + orbit_js + orbit_html)
+        self.assertIn("待评审", cockpit_js + orbit_js + orbit_html)
+        self.assertIn("仅本次任务", cockpit_js + orbit_js + orbit_html)
+        # Dual-source progress capsule/popover and per-task switching are real UI.
+        for token in ("node-capsule", "node-progress", "orbit-task-popover", "data-task-capsule", "orbit-task-tabs"):
+            self.assertIn(token, orbit_js)
+        for token in ("taskQuery", "setTaskChoice", "tribody-task-choice"):
+            self.assertIn(token, orbit_js)
+        usage_js = (root / "web" / "model-usage.js").read_text(encoding="utf-8")
+        self.assertIn("antigravity", usage_js)
+        self.assertIn("Astra + Opus", usage_js)
+        self.assertIn("carbon", usage_js)
+        # No manual role selector was introduced for the task-level view.
+        self.assertNotIn("data-role-override", cockpit_js + orbit_js)
 
 
 if __name__ == "__main__":

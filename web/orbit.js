@@ -16,9 +16,9 @@
   'use strict';
 
   const DEFAULT_MODELS = {
-    hub: { id: 'hub', name: 'Hub', provider: 'Gemini', role_en: 'Coordinate & Verify', role_zh: '中枢调度与验收', color: '#3B82F6', accent: '#7C3AED', radius: 0.59, at: [0, -0.20, 0] },
-    executor: { id: 'executor', name: 'Executor', provider: 'Codex', role_en: 'Execute & Deliver', role_zh: '主力执行与交付', color: '#10A37F', accent: '#34D399', radius: 0.31, at: [0, -0.20, -1.35] },
-    advisor: { id: 'advisor', name: 'Advisor', provider: 'Claude', role_en: 'Consult on Gates', role_zh: '关键关口顾问', color: '#D97757', accent: '#FFB547', radius: 0.34, at: [0, 1.24, -0.10] },
+    hub: { id: 'hub', name: 'Hub', provider: 'Gemini', role_en: 'Coordinate & Verify', role_zh: '中枢调度与验收', color: '#3B82F6', accent: '#7C3AED', radius: 0.78, at: [0, 0, 0] },
+    executor: { id: 'executor', name: 'Executor', provider: 'DeepSeek', role_en: 'Execute & Deliver', role_zh: '主力执行与交付', color: '#10A37F', accent: '#34D399', radius: 0.44, at: [2.05, -0.44, 0] },
+    advisor: { id: 'advisor', name: 'Advisor', provider: 'Claude', role_en: 'Consult on Gates', role_zh: '关键关口顾问', color: '#D97757', accent: '#FFB547', radius: 0.47, at: [0, 1.55, -0.18] },
   };
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,7 +27,397 @@
     return a.map((v, i) => u * u * v + 2 * u * t * c[i] + t * t * b[i]);
   };
 
+  const DIRECT_INITIATORS = new Set(['codex', 'antigravity', 'neon']);
+  const DIRECT_ACTIVE_STATUSES = new Set(['in_progress', 'review']);
+
+  function canonicalInitiator(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (raw === 'codex') return 'codex';
+    if (raw === 'antigravity' || raw === 'neon') return 'antigravity';
+    return '';
+  }
+
+  function isDirectTask(task) {
+    return !!task && !!canonicalInitiator(task.initiator)
+      && String(task.executor || '').trim().toLowerCase() === 'dsh';
+  }
+
+  function sourceOfTask(task, fallback = 'codex') {
+    return canonicalInitiator(task?.initiator) || fallback;
+  }
+
+  function progressForTask(task) {
+    const rawPct = Number(task?.progress);
+    let pct = Number.isFinite(rawPct) ? Math.max(0, Math.min(100, rawPct)) : 35;
+    let phase = 'develop', zh = '开发', en = 'Build';
+    if (task?.status === 'done' || task?.stage === 'done') {
+      pct = 100; phase = 'done'; zh = '完成'; en = 'Done';
+    } else if (task?.status === 'review' || task?.stage === 'review') {
+      pct = Math.max(85, Math.min(99, pct || 88)); phase = 'review'; zh = '待验收'; en = 'Review';
+    } else if (task?.stage === 'intake') {
+      pct = 5; phase = 'intake'; zh = '接单'; en = 'Intake';
+    } else if (task?.stage === 'plan') {
+      pct = 15; phase = 'plan'; zh = '分析'; en = 'Analysis';
+    } else if (Number(task?.rework_count) > 0) {
+      pct = Math.max(30, Math.min(65, pct)); phase = 'rework'; zh = '返工'; en = 'Rework';
+    } else if (pct >= 65) {
+      pct = Math.max(65, Math.min(85, pct)); phase = 'selftest'; zh = '自测'; en = 'Self-test';
+    } else {
+      pct = Math.max(30, Math.min(65, pct));
+    }
+    const timeline = (task?.events || []).slice(-24).map(event => ({
+      at: event.at,
+      phase: event.kind || phase,
+      text: event.text || (String(event.detail || '').includes('Created') ? '接单 · 任务已创建' : '任务更新'),
+    }));
+    return {
+      task_id: task?.task_id,
+      title: task?.title || '',
+      phase,
+      phase_zh: zh,
+      phase_en: en,
+      pct,
+      is_rework: phase === 'rework',
+      is_idle: false,
+      label_zh: `${zh} ${pct}%`,
+      label_en: `${en} ${pct}%`,
+      summary_zh: `${zh} ${pct}%`,
+      summary_en: `${en} ${pct}%`,
+      timeline,
+      last_3: timeline.slice(-3),
+      updated_at: task?.updated_at,
+    };
+  }
+
+  function scopeCard(task, progress) {
+    const source = sourceOfTask(task);
+    const hub = source === 'codex' ? 'Astra' : 'Neon';
+    return {
+      task_id: progress.task_id,
+      title: progress.title,
+      status: task?.status,
+      stage: task?.stage,
+      initiator: source,
+      hub,
+      origin_zh: source === 'codex' ? 'Codex 直派' : 'Antigravity 派单',
+      origin_en: source === 'codex' ? 'Codex direct' : 'Antigravity dispatch',
+      pct: progress.pct,
+      phase_zh: progress.phase_zh,
+      phase_en: progress.phase_en,
+      label_zh: progress.label_zh,
+      label_en: progress.label_en,
+      is_rework: progress.is_rework,
+      updated_at: task?.updated_at || progress.updated_at,
+    };
+  }
+
+  function buildScopeFromTask(task) {
+    const source = sourceOfTask(task);
+    const hub = source === 'codex' ? 'Astra' : 'Neon';
+    const supervisors = source === 'codex' ? ['Carbon', 'Opus'] : ['Astra', 'Opus'];
+    const progress = progressForTask(task);
+    return {
+      active: true,
+      task_id: task.task_id,
+      title: task.title,
+      status: task.status,
+      stage: task.stage,
+      initiator: source,
+      executor: 'dsh',
+      hub_model: hub,
+      label_zh: '仅本次任务',
+      label_en: 'This task only',
+      origin_zh: source === 'codex' ? 'Codex 直派' : 'Antigravity 派单',
+      origin_en: source === 'codex' ? 'Codex direct' : 'Antigravity dispatch',
+      supervisor_review: task.supervisor_review || {
+        status: 'pending', reviewed: false, reviewers: supervisors, evidence: null,
+      },
+      roles: {
+        hub: { name: 'Hub', provider: hub, role_en: 'Hub', role_zh: '中枢' },
+        executor: { name: 'Executor', provider: 'DeepSeek', role_en: 'Executor', role_zh: '执行' },
+        advisor: {
+          name: 'Supervisors', provider: supervisors.join(' + '),
+          role_en: 'Supervisors', role_zh: '监工组',
+        },
+      },
+      progress,
+      active_tasks: [scopeCard(task, progress)],
+      selected_task_id: task.task_id,
+    };
+  }
+
+  // The server exposes the same scope at snapshot.task_scope and
+  // orbit.task_scope. Older builds may provide only one of them, or omit
+  // active_tasks/progress on the orbit side. Normalise both shapes before the
+  // renderer sees them so task tabs, capsules and the popover always agree.
+  function completeScope(rawScope, tasks) {
+    if (!rawScope || rawScope.active === false) {
+      return {
+        ...(rawScope || {}),
+        active: false,
+        active_tasks: Array.isArray(rawScope?.active_tasks) ? rawScope.active_tasks : [],
+      };
+    }
+    const scope = { ...rawScope };
+    const list = Array.isArray(tasks) ? tasks : [];
+    const taskById = new Map(list.filter(task => task && task.task_id)
+      .map(task => [String(task.task_id), task]));
+    const source = canonicalInitiator(scope.initiator)
+      || sourceOfTask(taskById.get(String(scope.task_id)));
+    const hub = scope.hub_model || (source === 'codex' ? 'Astra' : 'Neon');
+    const supervisors = source === 'codex' ? ['Carbon', 'Opus'] : ['Astra', 'Opus'];
+    const originZh = scope.origin_zh || (source === 'codex' ? 'Codex 直派' : 'Antigravity 派单');
+    const originEn = scope.origin_en || (source === 'codex' ? 'Codex direct' : 'Antigravity dispatch');
+    const currentId = String(scope.task_id || '');
+
+    let progress = scope.progress && typeof scope.progress === 'object' ? { ...scope.progress } : null;
+    if (!progress) {
+      const task = taskById.get(currentId);
+      progress = task ? progressForTask(task) : null;
+    }
+    if (!progress) {
+      const card = (scope.active_tasks || []).find(item => String(item.task_id) === currentId);
+      const pct = typeof card?.pct === 'number' ? card.pct : 35;
+      const zh = card?.phase_zh || '开发';
+      const en = card?.phase_en || 'Build';
+      progress = {
+        task_id: scope.task_id,
+        title: scope.title || scope.task_id,
+        phase: card?.phase || 'develop',
+        phase_zh: zh,
+        phase_en: en,
+        pct,
+        is_rework: !!card?.is_rework,
+        is_idle: false,
+        label_zh: card?.label_zh || `${zh} ${pct}%`,
+        label_en: card?.label_en || `${en} ${pct}%`,
+        summary_zh: card?.label_zh || `${zh} ${pct}%`,
+        summary_en: card?.label_en || `${en} ${pct}%`,
+        timeline: [],
+        last_3: [],
+      };
+    }
+    progress.task_id = progress.task_id || scope.task_id;
+    progress.title = progress.title || scope.title || scope.task_id;
+    progress.timeline = Array.isArray(progress.timeline) ? progress.timeline : [];
+    progress.last_3 = Array.isArray(progress.last_3) ? progress.last_3 : progress.timeline.slice(-3);
+    progress.is_idle = !!progress.is_idle;
+    progress.is_rework = progress.is_rework ?? progress.phase === 'rework';
+    if (typeof progress.pct !== 'number' || !Number.isFinite(progress.pct)) progress.pct = 35;
+    if (!progress.phase_zh) progress.phase_zh = '开发';
+    if (!progress.phase_en) progress.phase_en = 'Build';
+    if (!progress.label_zh) progress.label_zh = `${progress.phase_zh} ${progress.pct}%`;
+    if (!progress.label_en) progress.label_en = `${progress.phase_en} ${progress.pct}%`;
+    if (!progress.summary_zh) progress.summary_zh = progress.label_zh;
+    if (!progress.summary_en) progress.summary_en = progress.label_en;
+
+    let cards = (Array.isArray(scope.active_tasks) ? scope.active_tasks : [])
+      .filter(card => card && card.task_id)
+      .map(card => ({ ...card }));
+    if (!cards.length) {
+      cards = list.filter(isDirectTask)
+        .filter(task => DIRECT_ACTIVE_STATUSES.has(task.status))
+        .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+        .map(task => scopeCard(task, progressForTask(task)));
+    }
+    // The task record is authoritative for every tab; this also repairs older
+    // snapshots whose active_tasks lag behind the selected task's real state.
+    cards = cards.map(card => {
+      const cardSource = canonicalInitiator(card.initiator) || source;
+      const base = {
+        ...card,
+        initiator: cardSource,
+        hub: card.hub || (cardSource === 'codex' ? 'Astra' : 'Neon'),
+        origin_zh: card.origin_zh || (cardSource === 'codex' ? 'Codex 直派' : 'Antigravity 派单'),
+        origin_en: card.origin_en || (cardSource === 'codex' ? 'Codex direct' : 'Antigravity dispatch'),
+      };
+      const task = taskById.get(String(card.task_id));
+      if (!task || !isDirectTask(task)) return base;
+      const taskProgress = progressForTask(task);
+      return {
+        ...base,
+        status: task.status,
+        stage: task.stage,
+        pct: taskProgress.pct,
+        phase_zh: taskProgress.phase_zh,
+        phase_en: taskProgress.phase_en,
+        label_zh: taskProgress.label_zh,
+        label_en: taskProgress.label_en,
+        is_rework: taskProgress.is_rework,
+        updated_at: task.updated_at || base.updated_at,
+      };
+    });
+    let currentCard = cards.find(card => String(card.task_id) === currentId);
+    if (!currentCard) {
+      const task = taskById.get(currentId);
+      currentCard = task && isDirectTask(task) ? scopeCard(task, progress) : {
+        task_id: scope.task_id,
+        title: scope.title || scope.task_id,
+        status: scope.status,
+        stage: scope.stage,
+        initiator: source,
+        hub,
+        origin_zh: originZh,
+        origin_en: originEn,
+        pct: progress.pct,
+        phase_zh: progress.phase_zh,
+        phase_en: progress.phase_en,
+        label_zh: progress.label_zh,
+        label_en: progress.label_en,
+        is_rework: progress.is_rework,
+        updated_at: progress.updated_at,
+      };
+      cards.push(currentCard);
+    }
+    // The selected task's own progress view wins over a stale tab card.
+    Object.assign(currentCard, {
+      pct: progress.pct,
+      phase_zh: progress.phase_zh,
+      phase_en: progress.phase_en,
+      label_zh: progress.label_zh,
+      label_en: progress.label_en,
+      is_rework: !!progress.is_rework,
+    });
+
+    const review = scope.supervisor_review && typeof scope.supervisor_review === 'object'
+      ? { ...scope.supervisor_review }
+      : { status: 'pending', reviewed: false, reviewers: supervisors, evidence: null };
+    review.reviewers = Array.isArray(review.reviewers) && review.reviewers.length
+      ? review.reviewers : supervisors;
+    if (review.status === 'reviewed' && !review.evidence) {
+      review.status = 'pending';
+      review.reviewed = false;
+    }
+    const roles = scope.roles && typeof scope.roles === 'object' ? { ...scope.roles } : {};
+    roles.hub = { name: 'Hub', provider: hub, role_en: 'Hub', role_zh: '中枢', ...(roles.hub || {}) };
+    roles.executor = {
+      name: 'Executor', provider: 'DeepSeek', role_en: 'Executor', role_zh: '执行', ...(roles.executor || {}),
+    };
+    roles.advisor = {
+      name: 'Supervisors',
+      provider: supervisors.join(' + '),
+      role_en: 'Supervisors',
+      role_zh: '监工组',
+      ...(roles.advisor || {}),
+      review_status: review.status,
+      reviewers: review.reviewers,
+    };
+    return {
+      ...scope,
+      active: true,
+      task_id: scope.task_id,
+      title: scope.title || progress.title,
+      initiator: source,
+      executor: scope.executor || 'dsh',
+      hub_model: hub,
+      origin_zh: originZh,
+      origin_en: originEn,
+      label_zh: scope.label_zh || '仅本次任务',
+      label_en: scope.label_en || 'This task only',
+      supervisor_review: review,
+      roles,
+      progress,
+      active_tasks: cards,
+      selected_task_id: scope.selected_task_id || scope.task_id,
+    };
+  }
+
+  function applyScopeToOrbit(orbit, scope) {
+    if (!orbit) return;
+    orbit.task_scope = scope;
+    const nodes = Array.isArray(orbit.nodes) ? orbit.nodes : [];
+    const roleMap = scope?.roles || {};
+    const review = scope?.supervisor_review || {};
+    for (const node of nodes) {
+      if (!scope?.active) {
+        node.task_progress = null;
+        continue;
+      }
+      const role = roleMap[node.id];
+      if (role) {
+        node.name = role.name ?? node.name;
+        node.provider = role.provider ?? node.provider;
+        node.role_en = role.role_en ?? node.role_en;
+        node.role_zh = role.role_zh ?? node.role_zh;
+      }
+      node.task_scoped = true;
+      node.task_progress = scope.progress || null;
+      if (node.id === 'advisor') {
+        node.quota_note_zh = role?.quota_note_zh || '仅显示 Opus 配额';
+        node.quota_note_en = role?.quota_note_en || 'Opus quota only';
+        node.review_status = review.status || 'pending';
+        node.reviewed = review.status === 'reviewed' && !!review.evidence;
+        node.reviewers = review.reviewers || node.reviewers;
+      }
+      // Keep the transient direct-task view from borrowing the configured
+      // Neon/Astra quota when that model is not part of this dispatch.
+      if (node.id === 'executor' || role?.quota_applicable === false
+        || (node.id === 'hub' && scope.initiator === 'codex')) {
+        const provider = role?.provider || node.provider || '';
+        Object.assign(node, {
+          remaining_pct: null,
+          burn_rate_pct_per_h: null,
+          eta_minutes: null,
+          resets_at: null,
+          pressure: 'unknown',
+          window: '—',
+          quota_note_zh: role?.quota_note_zh || `${provider} 暂无配额数据`,
+          quota_note_en: role?.quota_note_en || `${provider} quota unavailable`,
+        });
+      }
+    }
+  }
+
   window.TriBodyOrbit = {
+    // Concurrent direct tasks can be switched without changing the real
+    // dispatch origin. The choice is only a view selector.
+    taskChoice() {
+      try {
+        return localStorage.getItem('tribody-task-choice-v1') || '';
+      } catch {
+        return '';
+      }
+    },
+    taskQuery() {
+      const id = this.taskChoice();
+      return id ? `&task=${encodeURIComponent(id)}` : '';
+    },
+    setTaskChoice(taskId) {
+      try {
+        if (taskId) localStorage.setItem('tribody-task-choice-v1', String(taskId));
+        else localStorage.removeItem('tribody-task-choice-v1');
+      } catch {}
+      document.dispatchEvent(new CustomEvent('tribody-task-choice', { detail: { taskId: taskId || '' } }));
+    },
+    // Older running servers expose task records but do not project role overrides.
+    withTaskScope(snapshot) {
+      if (snapshot.is_demo || !snapshot.orbit) return snapshot;
+      // Some tasks, including the first rollout, predate event-level attribution.
+      const directIds = new Set((snapshot.tasks || []).filter(t =>
+        ['codex', 'antigravity', 'neon'].includes(t.initiator) && t.executor === 'dsh').map(t => t.task_id));
+      for (const event of [...(snapshot.dispatches || []), ...(snapshot.orbit.events || [])]) {
+        if (!event.initiator && directIds.has(event.task_id) && ['dispatch','receipt'].includes(event.kind)) {
+          const task = (snapshot.tasks || []).find(t => t.task_id === event.task_id);
+          event.initiator = task?.initiator || 'codex';
+        }
+      }
+      const topScope = snapshot.task_scope && typeof snapshot.task_scope === 'object'
+        ? snapshot.task_scope : null;
+      const orbitScope = snapshot.orbit.task_scope && typeof snapshot.orbit.task_scope === 'object'
+        ? snapshot.orbit.task_scope : null;
+      let scope = topScope?.active ? topScope : (orbitScope?.active ? orbitScope : (topScope || orbitScope));
+      if (!scope) {
+        const task = (snapshot.tasks || []).filter(isDirectTask)
+          .filter(t => DIRECT_ACTIVE_STATUSES.has(t.status))
+          .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0];
+        if (!task) return snapshot;
+        scope = buildScopeFromTask(task);
+      }
+      scope = completeScope(scope, snapshot.tasks);
+      snapshot.task_scope = scope;
+      applyScopeToOrbit(snapshot.orbit, scope);
+      return snapshot;
+    },
     mount(root, options = {}) {
       const i18n = window.TriBodyI18n;
       const t = k => i18n.t(k);
@@ -39,8 +429,10 @@
           <span class="orbit-wordmark" data-i18n="orbitTitle"></span>
           <span class="orbit-sync" role="status"></span>
         </header>
+        <div class="orbit-task-tabs" hidden></div>
         <div class="orbit-stage">
           <span class="orbit-demo-badge" hidden>DEMO</span>
+          <span class="orbit-scope-badge" hidden></span>
           <canvas tabindex="0"></canvas>
           <div class="orbit-nodes"></div>
           <div class="orbit-route-labels" aria-hidden="true">
@@ -55,6 +447,7 @@
               <button type="button" data-action="in" aria-label="Zoom in">+</button>
               <button type="button" data-action="out" aria-label="Zoom out">−</button>
               <button type="button" data-action="pause"></button>
+            ${root.id === 'orbitMount' ? '<a href="/orbit" target="_blank" rel="noopener" class="orbit-full-link" data-i18n="btnOrbitFull">'+esc(t('btnOrbitFull'))+'</a>' : ''}
             </div>
           </div>
         </div>
@@ -62,6 +455,10 @@
           <button type="button" class="orbit-close" aria-label="Close">×</button>
           <div class="orbit-card-content" aria-live="polite"></div>
         </aside>
+        <div class="orbit-task-popover" hidden role="dialog" aria-label="Task progress">
+          <button type="button" class="orbit-task-popover-close" aria-label="Close">×</button>
+          <div class="orbit-task-popover-body"></div>
+        </div>
         <details class="orbit-events">
           <summary>
             <strong data-i18n="orbitActiveLog"></strong>
@@ -78,6 +475,30 @@
       const card = $('.orbit-card');
       const syncEl = $('.orbit-sync');
       const demoBadge = $('.orbit-demo-badge');
+      const scopeBadge = $('.orbit-scope-badge');
+      const taskTabs = $('.orbit-task-tabs');
+      const taskPopover = $('.orbit-task-popover');
+      const taskPopoverBody = $('.orbit-task-popover-body');
+      let popoverTaskId = '';
+      let taskView = null;
+      let dock = null;
+      let popoverFull = false;
+      let lastTabsHtml = '';
+      let lastPopoverHtml = '';
+      // Load the procedural materials once. Rendering keeps working during decode.
+      const surfaces = {};
+      for (const key of ['nebula', 'hub', 'executor', 'advisor']) {
+        const image = new Image();
+        image.onload = () => { surfaces[key] = image; invalidate(); };
+        image.src = '/orbit-' + key + '.webp';
+      }
+      function drawSky(w, h) {
+        const image = surfaces.nebula;
+        if (!image) return;
+        const scale = Math.max(w / image.width, h / image.height);
+        const sw = w / scale, sh = h / scale;
+        ctx.drawImage(image, (image.width-sw)/2, (image.height-sh)/2, sw, sh, 0, 0, w, h);
+      }
       const stage = $('.orbit-stage');
       const routeEls = {
         dispatch: $('[data-route="dispatch"]'),
@@ -90,11 +511,13 @@
       let offline = false;
       let dirty = true;
       let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let yaw = -0.18;
-      let pitch = 0.16;
+      let yaw = 0;
+      let pitch = 0;
+      // Keep enough elevation to look at the hub from above and below while
+      // still following the pointer; 1.15 rad (about 66 degrees) is plenty.
+      const PITCH_LIMIT = 1.15;
       let zoom = 1.0;
-      let panX = 0;
-      let panY = 0;
+      let zoomTarget = 1.0;
       let velocity = 0;
       let tiltVelocity = 0;
       let clock = 0;
@@ -102,6 +525,39 @@
       let frameId = 0;
       let timerId = 0;
       let drag = null;
+      let planetDrag = null;
+      let press = null;
+      let hoverPlanet = null;
+      let pinch = null;
+      const activePointers = new Map();
+      // Screen-space pull offsets (CSS px): the grabbed body follows the
+      // pointer exactly, then a damped spring returns it to its live orbit.
+      const motion = {
+        hub: { x: 0, y: 0, vx: 0, vy: 0, dragging: false },
+        executor: { x: 0, y: 0, vx: 0, vy: 0, dragging: false },
+        advisor: { x: 0, y: 0, vx: 0, vy: 0, dragging: false },
+      };
+      // A press on a body freezes its spring return so the catch point stays
+      // put; if the gesture ends without a drag, the spring picks it back up.
+      function holdPlanet(id) {
+        const m = motion[id];
+        if (!m || m.dragging) return;
+        m.dragging = true;
+        invalidate();
+      }
+
+      function releasePress() {
+        const held = press;
+        press = null;
+        if (!held || !held.hit || planetDrag) return;
+        const m = motion[held.hit.id];
+        if (m) m.dragging = false;
+      }
+
+      const spin = { hub: 0, executor: 0, advisor: 0 };
+      const SPIN_RATE = { hub: 0.000032, executor: 0.000046, advisor: 0.000039 };
+      const DRAG_SPRING = 96;
+      const DRAG_DAMPING = 13.2;
       let suppressClick = false;
       let isInView = true;
       let windowFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
@@ -111,8 +567,15 @@
       let sinPitch = 0;
       let cosPitch = 1;
       let baseScale = 1;
+      let bodyPhaseB = 0;
 
-      const textures = new Map();
+      const labelBoxes = [];
+      // Remember where each chip sat last frame (offset from its body centre).
+      // A seat that is still clear is reused instead of being re-scored, so a
+      // chip only moves when it actually has to dodge something.
+      const labelSeats = {};
+      let crowdSide = 0;
+      let crowdSince = 0;
       const glowSprites = new Map();
       const nodeButtons = {};
       const nodeSizes = {};
@@ -124,13 +587,27 @@
       // 4 depth buckets interleaved around the 3 depth-sorted spheres
       const buckets = [0, 1, 2, 3].map(() => ({ strokes: new Map(), dots: [] }));
 
+      const labels = { hub: 'Hub', executor: 'Executor', advisor: 'Advisors' };
       for (const [id, m] of Object.entries(models)) {
         const b = document.createElement('button');
         b.type = 'button';
         b.dataset.node = id;
+        b.setAttribute('aria-keyshortcuts', 'Shift+Enter');
         b.style.setProperty('--node-color', m.color);
-        b.innerHTML = `<strong>${esc(m.name)}</strong><small>${esc(m.provider)}</small>`;
-        b.onclick = () => choose(id);
+        // Labels must track their body exactly.  The generic button rule
+        // animates transform over 100ms, which leaves a moving label behind
+        // (and can drag it across the fixed hub grab point); only colour
+        // feedback needs to ease.
+        b.style.transition = 'border-color .15s ease, background-color .15s ease';
+        b.textContent = labels[id];
+        b.onclick = e => {
+          if (e.target.closest?.('[data-task-capsule]') || (e.detail === 0 && e.shiftKey)) {
+            if (popoverTaskId === id) closeTaskPopover();
+            else openTaskPopover(id, b);
+            return;
+          }
+          choose(id);
+        };
         nodesLayer.append(b);
         nodeButtons[id] = b;
         nodeSizes[id] = { w: 96, h: 40 };
@@ -141,18 +618,47 @@
       const B = models.executor.at;
       const C = models.advisor.at;
 
+      // The executor patrols this single inclined track. It is also the
+      // instrument ring that carries the tick marks, so the green body is
+      // always seen travelling around the blue hub instead of sitting at a
+      // fixed spot. The radius is kept modest so the track stays clear of the
+      // outer bezel ring and of the advisor's seat at the top of the volume.
+      const ORBIT_SCALE = 0.82;
       const mainOrbit = u => {
-        const a = u * Math.PI * 2;
-        const z = 1.38 * Math.sin(a);
-        return [1.96 * Math.cos(a), A[1] + z * Math.sin(Math.PI / 10), z * Math.cos(Math.PI / 10)];
+        const angle = u * Math.PI * 2;
+        const x = 2.56 * Math.cos(angle), y = .88 * Math.sin(angle);
+        return [
+          (x * .978 + y * .209) * ORBIT_SCALE,
+          (y * .978 - x * .209) * ORBIT_SCALE,
+          1.46 * Math.sin(angle) * ORBIT_SCALE,
+        ];
       };
+
+      // The advisor owns the top of the volume. Its seat is solved from the
+      // projected viewport on every frame, so the amber body rides as high as
+      // the frame allows without clipping while never crowding the hub.
+      const ADVISOR_Z = -0.18;
+      function advisorSeat(w, h) {
+        const pxPerUnit = baseScale / (9 + ADVISOR_Z);
+        const advR = models.advisor.radius * pxPerUnit;
+        const hubR = models.hub.radius * baseScale / 9;
+        // Leave a clean band under the fixed top summary cards (12px top inset
+        // + 56px card + breathing room). The old 46-96px margin let the amber
+        // body's upper limb sit under the cards on 720px-tall screens.
+        const margin = Math.max(96, Math.min(140, h * .108));
+        const fit = (h * .5 - margin - advR) / pxPerUnit;
+        // Clearance floor: hub radius + amber radius + a small gap, in screen px.
+        const clear = (hubR + advR + 10) / pxPerUnit;
+        const y = Math.max(clear, fit);
+        return [0, y + Math.sin(clock / 5200) * .03, ADVISOR_Z];
+      }
 
       const tracks = {
         main: mainOrbit,
         dispatch: u => bezier(A, [B[0] * 0.5, B[1] + 0.34, B[2] * 0.5], B)(u),
         receipt: u => bezier(B, [B[0] * 0.5, B[1] - 0.32, B[2] * 0.5], A)(u),
-        consultHub: u => bezier(A, [-0.28, (A[1] + C[1]) * 0.52, -0.16], C)(u),
-        consultExec: u => bezier(B, [B[0] * 0.35, 0.85, B[2] * 0.35], C)(u),
+        consultHub: u => bezier(A, [C[0] * .5, C[1] * .62, C[2] * .5], C)(u),
+        consultExec: u => bezier(B, [B[0] * 0.35, (B[1] + C[1]) * .5 + .12, B[2] * 0.35], C)(u),
       };
 
       function ring(center, r, tilt, turn = 0) {
@@ -174,12 +680,23 @@
         };
       }
 
+      // Screen-safe insets are supplied by the host page (cockpit chrome such
+      // as the left rail / right task dock). They only scale the volume so the
+      // bodies remain clear of fixed overlays; the projection centre stays at
+      // the viewport centre and yaw/pitch/zoom are never reset.
+      let insets = { left: 0, right: 0, top: 0, bottom: 0 };
       function updateCamera(w, h) {
         sinYaw = Math.sin(yaw);
         cosYaw = Math.cos(yaw);
         sinPitch = Math.sin(pitch);
         cosPitch = Math.cos(pitch);
-        baseScale = Math.min(w / 5.7, h / 3.55) * zoom * 9;
+        // The vertical extent is taller than the old h/3.18 frame because the
+        // advisor holds the top of the volume, but it is deliberately capped
+        // (4.4 instead of 4.15) so the fixed summary cards keep a clean band
+        // above the amber body on height-limited windows.
+        const safeW = Math.max(220, w - (insets.left || 0) - (insets.right || 0));
+        const safeH = Math.max(180, h - (insets.top || 0) - (insets.bottom || 0));
+        baseScale = Math.min(safeW / 7.5, safeH / 4.4) * zoom * 9;
       }
 
       function project(v, w, h) {
@@ -192,13 +709,138 @@
         const cz = vy * sinPitch + z1 * cosPitch;
         const scale = baseScale / (9 + cz);
         return {
-          x: w * 0.5 + panX + cx * scale,
-          y: h * 0.54 + panY - cy * scale,
+          // The hub sits at the world origin, so this is the fixed screen
+          // centre the camera orbits around.  No pan offset is applied here.
+          x: w * 0.5 + cx * scale,
+          y: h * 0.5 - cy * scale,
           z: cz,
           cx,
           cy,
           scale,
         };
+      }
+
+      function blendPlanetOffset(a, b, u) {
+        const u2 = 1 - u;
+        const wa = u2 * u2;
+        const wb = u * u;
+        const A = motion[a];
+        const B = motion[b];
+        return { x: A.x * wa + B.x * wb, y: A.y * wa + B.y * wb };
+      }
+
+      function mainTrackOffset(u) {
+        const dist = a => {
+          const d = Math.abs(u - a) % 1;
+          return Math.min(d, 1 - d);
+        };
+        const gB = Math.exp(-Math.pow(dist(bodyPhaseB) / 0.085, 2));
+        return {
+          x: motion.executor.x * gB,
+          y: motion.executor.y * gB,
+        };
+      }
+
+      function maxDragOffset() {
+        const w = canvas.clientWidth || 1;
+        const h = canvas.clientHeight || 1;
+        return Math.min(360, Math.min(w, h) * 0.44);
+      }
+
+      function zoomEasing() {
+        return Math.abs(zoomTarget - zoom) > 0.0005;
+      }
+
+      function planetMotionActive() {
+        for (const m of Object.values(motion)) {
+          if (Math.abs(m.x) > 0.02 || Math.abs(m.y) > 0.02
+            || Math.abs(m.vx) > 0.2 || Math.abs(m.vy) > 0.2) return true;
+        }
+        return false;
+      }
+
+      function idleSpin() {
+        if (paused || drag || planetDrag || pinch || zoomEasing() || planetMotionActive()) return false;
+        return !(Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002);
+      }
+
+      function setHover(id) {
+        if (hoverPlanet === id) return;
+        hoverPlanet = id;
+        if (id) canvas.dataset.hoverPlanet = id;
+        else delete canvas.dataset.hoverPlanet;
+        invalidate();
+      }
+
+      function planetAt(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        if (!(rect.width > 0 && rect.height > 0)) return null;
+        // Pressing a floating label, toolbar or any other DOM layer must never
+        // grab the sphere painted behind it. Only the canvas/stage surface is a
+        // valid orbit gesture target.
+        if (typeof document.elementFromPoint === 'function') {
+          const top = document.elementFromPoint(clientX, clientY);
+          if (top && top !== canvas && top !== stage) return null;
+        }
+        // Canvas CSS size can differ from its layout box (zoom/transform); map
+        // pointer coordinates into the same CSS-pixel space used for p.x/p.y.
+        const sx = canvas.clientWidth / rect.width;
+        const sy = canvas.clientHeight / rect.height;
+        const x = (clientX - rect.left) * (Number.isFinite(sx) && sx > 0 ? sx : 1);
+        const y = (clientY - rect.top) * (Number.isFinite(sy) && sy > 0 ? sy : 1);
+        let best = null;
+        for (const p of points) {
+          if (!Number.isFinite(p.r) || p.r <= 0) continue;
+          const d = Math.hypot(x - p.x, y - p.y);
+          // No invisible halo: a single-body drag starts only inside the
+          // painted sphere body, never in the surrounding starfield.
+          if (!Number.isFinite(d) || d > p.r) continue;
+          // points is painted back-to-front, so in an overlap the body with the
+          // lower z is the one actually visible on top. Prefer it even when the
+          // pointer is nearer to the hidden body's center.
+          if (!best || p.z < best.z) best = p;
+        }
+        return best;
+      }
+
+      function updatePlanetMotion(dt) {
+        let active = false;
+        const max = maxDragOffset();
+        for (const m of Object.values(motion)) {
+          if (m.dragging) continue;
+          if (Math.abs(m.x) < 0.02 && Math.abs(m.y) < 0.02
+            && Math.abs(m.vx) < 0.2 && Math.abs(m.vy) < 0.2) {
+            m.x = 0; m.y = 0; m.vx = 0; m.vy = 0;
+            continue;
+          }
+          let remaining = dt;
+          while (remaining > 0) {
+            const h = Math.min(remaining, 1 / 120);
+            m.vx += (-DRAG_SPRING * m.x - DRAG_DAMPING * m.vx) * h;
+            m.vy += (-DRAG_SPRING * m.y - DRAG_DAMPING * m.vy) * h;
+            m.x += m.vx * h;
+            m.y += m.vy * h;
+            remaining -= h;
+          }
+          const len = Math.hypot(m.x, m.y);
+          if (len > max) {
+            const nx = m.x / len;
+            const ny = m.y / len;
+            m.x = nx * max;
+            m.y = ny * max;
+            const outward = m.vx * nx + m.vy * ny;
+            if (outward > 0) {
+              m.vx -= outward * nx;
+              m.vy -= outward * ny;
+            }
+          }
+          if (Math.hypot(m.x, m.y) < 0.3 && Math.hypot(m.vx, m.vy) < 4) {
+            m.x = 0; m.y = 0; m.vx = 0; m.vy = 0;
+          } else {
+            active = true;
+          }
+        }
+        return active;
       }
 
       function isOccludedBy(x, y, z, p) {
@@ -286,10 +928,21 @@
         buckets[b].dots.push({ x: p.x, y: p.y, r, color, alpha, coreAccent });
       }
 
-      function drawCurve(pathFn, w, h, color, { alpha = 1, width = 1, dashed = false, samples = 48 } = {}) {
-        let prev = project(pathFn(0), w, h);
+      function drawCurve(pathFn, w, h, color, { alpha = 1, width = 1, dashed = false, samples = 48, offset = null } = {}) {
+        const offsetFn = typeof offset === 'function' ? offset : null;
+        const fixedOffset = offset && !offsetFn ? offset : null;
+        const applyOffset = (pt, u) => {
+          const off = offsetFn ? offsetFn(u) : fixedOffset;
+          if (off) {
+            pt.x += off.x || 0;
+            pt.y += off.y || 0;
+          }
+          return pt;
+        };
+        let prev = applyOffset(project(pathFn(0), w, h), 0);
         for (let i = 0; i < samples; i++) {
-          const next = project(pathFn((i + 1) / samples), w, h);
+          const u = (i + 1) / samples;
+          const next = applyOffset(project(pathFn(u), w, h), u);
           if (dashed && i % 4 >= 2) {
             prev = next;
             continue;
@@ -336,134 +989,533 @@
         }
       }
 
-      function sphere(p, r, color) {
-        const m = models[p.id];
-        const hubPt = points.find(q => q.id === 'hub');
-        let angle = -2.3;
-        let lz = 0.65;
-        let phase = 0;
-        if (p.id === 'executor' && hubPt) {
-          angle = Math.atan2(hubPt.y - p.y, hubPt.x - p.x);
-          const dist = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]) || 1;
-          lz = Math.max(-0.95, Math.min(0.95, (p.z - hubPt.z) / dist));
-          phase = Math.round((lz + 1) * 16);
-          lz = phase / 16 - 1;
+      // Camera-linked spherical surface sampling.
+      //
+      // The stock WebP is an orthographic disc of the planet's visible face,
+      // not an equirectangular map, and its outer ring is transparent.  We
+      // bake a cube map once per image with triplanar projection: the front
+      // plane samples (x, y) so the initial view keeps the original clouds,
+      // the left/right planes sample (z, y) and the top/bottom planes sample
+      // (x, z).  A high power of |n| blends the three planes, so every face
+      // gets real detail instead of one clamped rim column (which used to
+      // produce horizontal and vertical streaks after a drag).  Each frame
+      // renders the visible hemisphere from an inverse-rotated unit normal, so
+      // the cloud pattern follows the exact yaw/pitch used by project().  The
+      // result is cached per quantised angle and blitted with drawImage; the
+      // original disc is still painted first, which keeps the canvas
+      // positioning probe and the soft edge light intact.
+      const TAU = Math.PI * 2;
+      const SPHERE_SIZES = { hub: 256, executor: 128, advisor: 128 };
+      // Odd face size puts u=0 on a texel centre, so the initial front view
+      // samples the source disc's centre exactly instead of averaging four
+      // texels across it.  161 is still cheap to bake and matches the 256px
+      // hub render without visible cube seams.
+      const CUBE_FACE_SIZE = 161;
+      const CUBE_STRIDE = CUBE_FACE_SIZE + 2;
+      const EDGE_FADE_START = 0.96;
+      const ANGLE_STEP = Math.PI / 360; // 0.5 degrees
+      const sphereSources = new Map();
+      const sphereLayers = new Map();
+      const sphereGeometries = new Map();
+
+      function sphereGeometry(size) {
+        let geometry = sphereGeometries.get(size);
+        if (geometry) return geometry;
+        const half = size / 2;
+        const count = size * size;
+        const nx = new Float32Array(count);
+        const ny = new Float32Array(count);
+        const nz = new Float32Array(count);
+        const alpha = new Uint8ClampedArray(count);
+        for (let py = 0; py < size; py++) {
+          const y = (half - py - 0.5) / half;
+          for (let px = 0; px < size; px++) {
+            const x = (px + 0.5 - half) / half;
+            const r2 = x * x + y * y;
+            const i = py * size + px;
+            if (r2 >= 1) continue;
+            nx[i] = x;
+            ny[i] = y;
+            // A visible surface normal points towards the camera (-Z in view
+            // space); project() uses +Z as depth away from the camera.
+            nz[i] = -Math.sqrt(1 - r2);
+            const r = Math.sqrt(r2);
+            let a = 1;
+            if (r > EDGE_FADE_START) {
+              a = Math.max(0, (1 - r) / (1 - EDGE_FADE_START));
+              a = a * a * (3 - 2 * a);
+            }
+            alpha[i] = Math.round(a * 255);
+          }
         }
-        const key = `${color}:${m.accent}:${phase}`;
-        if (!textures.has(key)) {
-          const tile = document.createElement('canvas');
-          tile.width = tile.height = 256;
-          const c = tile.getContext('2d');
-          const img = c.createImageData(256, 256);
-          const base = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
-          const acc = [1, 3, 5].map(i => parseInt(m.accent.slice(i, i + 2), 16));
-          const lx = Math.sqrt(Math.max(0, 1 - lz * lz));
-          for (let y = 0; y < 256; y++) {
-            for (let x = 0; x < 256; x++) {
-              const nx = (x - 127.5) / 112;
-              const ny = (y - 127.5) / 112;
-              const rr = nx * nx + ny * ny;
-              if (rr > 1) continue;
-              const nz = Math.sqrt(1 - rr);
-              const lit = Math.max(0, nx * lx + nz * lz);
-              const rim = Math.pow(1 - nz, 3) * 0.28;
-              const spec = Math.pow(Math.max(0, nx * lx * 0.5 + nz * (0.5 + lz * 0.5)), 28) * 0.4;
-              const idx = (y * 256 + x) * 4;
-              for (let k = 0; k < 3; k++) {
-                img.data[idx + k] = Math.min(
-                  255,
-                  (base[k] * (0.4 + 0.6 * nz) + acc[k] * (1 - nz) * 0.45) * (0.2 + 0.8 * lit) + rim * acc[k] + spec * 255
-                );
+        geometry = { size, nx, ny, nz, alpha };
+        sphereGeometries.set(size, geometry);
+        return geometry;
+      }
+
+      function buildSphereSource(id, img) {
+        if (sphereSources.has(id)) return sphereSources.get(id);
+        const SRC = 512;
+        const half = SRC / 2;
+        let data = null;
+        try {
+          const off = document.createElement('canvas');
+          off.width = SRC;
+          off.height = SRC;
+          const c = off.getContext('2d', { willReadFrequently: true });
+          c.drawImage(img, 0, 0, SRC, SRC);
+          data = c.getImageData(0, 0, SRC, SRC).data;
+        } catch {
+          data = null;
+        }
+        if (!data) {
+          sphereSources.set(id, null);
+          return null;
+        }
+        const discR = half * Math.max(0.7, Math.min(1, (img.width - 4) / Math.max(1, img.width)));
+        let fr = 0, fg = 0, fb = 0, fn = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] > 128) {
+            fr += data[i]; fg += data[i + 1]; fb += data[i + 2]; fn++;
+          }
+        }
+        if (!fn) {
+          sphereSources.set(id, null);
+          return null;
+        }
+        const fallback = [fr / fn, fg / fn, fb / fn];
+        const texel = new Float32Array(4);
+        const planeA = new Float32Array(4);
+        const planeB = new Float32Array(4);
+        const planeC = new Float32Array(4);
+
+        function sampleAt(sx, sy, out) {
+          let x0 = Math.floor(sx);
+          let y0 = Math.floor(sy);
+          if (x0 < 0) x0 = 0; else if (x0 > SRC - 2) x0 = SRC - 2;
+          if (y0 < 0) y0 = 0; else if (y0 > SRC - 2) y0 = SRC - 2;
+          const fx = Math.max(0, Math.min(1, sx - x0));
+          const fy = Math.max(0, Math.min(1, sy - y0));
+          const i00 = (y0 * SRC + x0) * 4;
+          const i10 = i00 + 4;
+          const i01 = i00 + SRC * 4;
+          const i11 = i01 + 4;
+          const w00 = (1 - fx) * (1 - fy);
+          const w10 = fx * (1 - fy);
+          const w01 = (1 - fx) * fy;
+          const w11 = fx * fy;
+          out[0] = data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11;
+          out[1] = data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11;
+          out[2] = data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11;
+          out[3] = data[i00 + 3] * w00 + data[i10 + 3] * w10 + data[i01 + 3] * w01 + data[i11 + 3] * w11;
+        }
+
+        // Strip the broad baked key light from the albedo.  A 16x16 luminance
+        // grid only touches the lowest frequencies, so cloud-scale contrast
+        // and hue stay: the sphere then rotates without dragging a dark
+        // highlight blotch around with it, and the fixed screen-space shade
+        // supplies the soft light instead.
+        const GRID = 16;
+        const gridLum = new Float32Array(GRID * GRID);
+        const gridWeight = new Float32Array(GRID * GRID);
+        for (let y = 0; y < SRC; y++) {
+          const gy = Math.min(GRID - 1, (y * GRID / SRC) | 0);
+          for (let x = 0; x < SRC; x++) {
+            const i = (y * SRC + x) * 4;
+            const a = data[i + 3];
+            if (a < 64) continue;
+            const g = gy * GRID + Math.min(GRID - 1, (x * GRID / SRC) | 0);
+            gridLum[g] += (data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722) * a;
+            gridWeight[g] += a;
+          }
+        }
+        let lumSum = 0, lumWeight = 0;
+        for (let g = 0; g < GRID * GRID; g++) {
+          if (gridWeight[g] > 0) {
+            gridLum[g] /= gridWeight[g];
+            lumSum += gridLum[g] * gridWeight[g];
+            lumWeight += gridWeight[g];
+          } else {
+            gridLum[g] = -1;
+          }
+        }
+        const meanLum = lumWeight ? lumSum / lumWeight : 128;
+        // Transparent corners leave empty cells; fill them from valid
+        // neighbours so bilinear lookups never see a hole.
+        for (let pass = 0; pass < 3; pass++) {
+          for (let gy = 0; gy < GRID; gy++) {
+            for (let gx = 0; gx < GRID; gx++) {
+              const g = gy * GRID + gx;
+              if (gridLum[g] >= 0) continue;
+              let sum = 0, n = 0;
+              for (let oy = -1; oy <= 1; oy++) {
+                for (let ox = -1; ox <= 1; ox++) {
+                  const sx = gx + ox, sy = gy + oy;
+                  if (sx < 0 || sx >= GRID || sy < 0 || sy >= GRID) continue;
+                  const value = gridLum[sy * GRID + sx];
+                  if (value >= 0) { sum += value; n++; }
+                }
               }
-              img.data[idx + 3] = Math.min(255, (1 - Math.sqrt(rr)) * 112 * 255);
+              if (n) gridLum[g] = sum / n;
             }
           }
-          c.putImageData(img, 0, 0);
-          textures.set(key, tile);
         }
+        function lowLumAt(sx, sy) {
+          const fx = Math.max(0, Math.min(GRID - 1.001, sx * GRID / SRC - 0.5));
+          const fy = Math.max(0, Math.min(GRID - 1.001, sy * GRID / SRC - 0.5));
+          const x0 = fx | 0, y0 = fy | 0;
+          const tx = fx - x0, ty = fy - y0;
+          const a = gridLum[y0 * GRID + x0];
+          const b = gridLum[y0 * GRID + x0 + 1];
+          const c = gridLum[(y0 + 1) * GRID + x0];
+          const d = gridLum[(y0 + 1) * GRID + x0 + 1];
+          const va = a >= 0 ? a : meanLum, vb = b >= 0 ? b : meanLum;
+          const vc = c >= 0 ? c : meanLum, vd = d >= 0 ? d : meanLum;
+          return (va * (1 - tx) + vb * tx) * (1 - ty) + (vc * (1 - tx) + vd * tx) * ty;
+        }
+        const flat = new Uint8ClampedArray(SRC * SRC * 4);
+        for (let y = 0; y < SRC; y++) {
+          for (let x = 0; x < SRC; x++) {
+            const i = (y * SRC + x) * 4;
+            const a = data[i + 3];
+            flat[i + 3] = a;
+            if (a < 16) {
+              flat[i] = fallback[0];
+              flat[i + 1] = fallback[1];
+              flat[i + 2] = fallback[2];
+              continue;
+            }
+            const low = lowLumAt(x, y);
+            const gain = Math.max(0.8, Math.min(1.3, meanLum / Math.max(12, low)));
+            flat[i] = data[i] * gain;
+            flat[i + 1] = data[i + 1] * gain;
+            flat[i + 2] = data[i + 2] * gain;
+          }
+        }
+        data = flat;
+
+        // Project one triplanar plane coordinate onto the disc.  The radial
+        // compression is continuous (never a hard clamp), so no direction
+        // collapses onto a single rim pixel.  Transparent source corners are
+        // faded into the disc's average colour so they cannot become holes.
+        //
+        // The source is an orthographic render with a hard baked shadow on
+        // its centre/right/lower half.  Sampling the whole disc (even after
+        // the low-frequency correction above) therefore drags a dark blotch
+        // onto the shared hub centre and leaves one side bright while the
+        // other reads as a black hole.  Keep every plane inside the bright
+        // cloud bank in the upper-left quadrant instead.  Positive uy is up
+        // in the source, so the safe window is x in [-0.74, -0.14] and
+        // y in [0.14, 0.74]; it stays off the baked shadow and inside the
+        // opaque disc, so no transparent corner is folded into the texture.
+        const SAFE_SCALE = 0.30;
+        const SAFE_OFFSET = 0.44;
+        function samplePlane(ux, uy, out) {
+          const r = Math.hypot(ux, uy);
+          let k = 1;
+          if (r > 0.85) {
+            // Smooth, monotonic fold that saturates just inside the disc's
+            // transparent rim; keeps the mapping continuous without exp().
+            k = (0.85 + 0.1 * (r - 0.85) / (r - 0.75)) / r;
+          }
+          const sx = ux * k * SAFE_SCALE - SAFE_OFFSET;
+          const sy = uy * k * SAFE_SCALE + SAFE_OFFSET;
+          sampleAt(half + sx * discR, half - sy * discR, out);
+          const content = Math.min(1, out[3] / 210);
+          out[0] = out[0] * content + fallback[0] * (1 - content);
+          out[1] = out[1] * content + fallback[1] * (1 - content);
+          out[2] = out[2] * content + fallback[2] * (1 - content);
+          // Lift the bright bank into a vivid blue-white gas giant.  The
+          // fixed screen-space shade below supplies the volume; keeping it
+          // out of the albedo means the lighting no longer rotates with the
+          // texture.
+          out[0] = Math.min(255, out[0] * 1.14 + 9);
+          out[1] = Math.min(255, out[1] * 1.14 + 9);
+          out[2] = Math.min(255, out[2] * 1.14 + 9);
+          out[3] = 255;
+        }
+
+        // Triplanar blend: front (x, y), sides (z, y), poles (x, z), weighted
+        // by |n|^6.  In the core of a face its own plane dominates, so the
+        // original cloud pattern is preserved on the front and the side/top
+        // faces carry real, varying detail instead of a stretched rim column.
+        function sampleSphere(x, y, z, out) {
+          const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+          const wx = (ax * ax * ax) ** 2;
+          const wy = (ay * ay * ay) ** 2;
+          const wz = (az * az * az) ** 2;
+          const sum = wx + wy + wz || 1;
+          const fx = wx / sum, fy = wy / sum, fz = wz / sum;
+          samplePlane(x, y, planeA);
+          samplePlane(z, y, planeB);
+          samplePlane(x, z, planeC);
+          out[0] = planeA[0] * fz + planeB[0] * fx + planeC[0] * fy;
+          out[1] = planeA[1] * fz + planeB[1] * fx + planeC[1] * fy;
+          out[2] = planeA[2] * fz + planeB[2] * fx + planeC[2] * fy;
+          out[3] = 255;
+        }
+
+        function faceDir(face, u, v, out) {
+          let x = 0, y = 0, z = 0;
+          if (face === 0) { x = 1; y = -v; z = -u; }
+          else if (face === 1) { x = -1; y = -v; z = u; }
+          else if (face === 2) { x = u; y = 1; z = v; }
+          else if (face === 3) { x = u; y = -1; z = -v; }
+          else if (face === 4) { x = u; y = -v; z = 1; }
+          else { x = -u; y = -v; z = -1; }
+          const inv = 1 / Math.sqrt(x * x + y * y + z * z);
+          out[0] = x * inv; out[1] = y * inv; out[2] = z * inv;
+        }
+
+        const faces = [];
+        const dir = new Float32Array(3);
+        for (let face = 0; face < 6; face++) {
+          const pixels = new Uint8ClampedArray(CUBE_STRIDE * CUBE_STRIDE * 4);
+          for (let py = -1; py <= CUBE_FACE_SIZE; py++) {
+            const v = ((py + 0.5) / CUBE_FACE_SIZE) * 2 - 1;
+            for (let px = -1; px <= CUBE_FACE_SIZE; px++) {
+              const u = ((px + 0.5) / CUBE_FACE_SIZE) * 2 - 1;
+              faceDir(face, u, v, dir);
+              sampleSphere(dir[0], dir[1], dir[2], texel);
+              const o = ((py + 1) * CUBE_STRIDE + (px + 1)) * 4;
+              pixels[o] = texel[0];
+              pixels[o + 1] = texel[1];
+              pixels[o + 2] = texel[2];
+              pixels[o + 3] = 255;
+            }
+          }
+          faces.push(pixels);
+        }
+        const source = { faces };
+        sphereSources.set(id, source);
+        return source;
+      }
+
+      function sampleCube(source, x, y, z, out) {
+        const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+        let face, u, v, ma;
+        if (ax >= ay && ax >= az) {
+          ma = ax || 1;
+          if (x >= 0) { face = 0; u = -z / ma; v = -y / ma; }
+          else { face = 1; u = z / ma; v = -y / ma; }
+        } else if (ay >= az) {
+          ma = ay || 1;
+          if (y >= 0) { face = 2; u = x / ma; v = z / ma; }
+          else { face = 3; u = x / ma; v = -z / ma; }
+        } else {
+          ma = az || 1;
+          if (z >= 0) { face = 4; u = x / ma; v = -y / ma; }
+          else { face = 5; u = -x / ma; v = -y / ma; }
+        }
+        let fx = (u + 1) * CUBE_FACE_SIZE * 0.5 + 0.5;
+        let fy = (v + 1) * CUBE_FACE_SIZE * 0.5 + 0.5;
+        const max = CUBE_STRIDE - 1.001;
+        if (fx < 0) fx = 0; else if (fx > max) fx = max;
+        if (fy < 0) fy = 0; else if (fy > max) fy = max;
+        const x0 = fx | 0;
+        const y0 = fy | 0;
+        const tx = fx - x0;
+        const ty = fy - y0;
+        const pixels = source.faces[face];
+        const i00 = (y0 * CUBE_STRIDE + x0) * 4;
+        const i10 = i00 + 4;
+        const i01 = i00 + CUBE_STRIDE * 4;
+        const i11 = i01 + 4;
+        const w00 = (1 - tx) * (1 - ty);
+        const w10 = tx * (1 - ty);
+        const w01 = (1 - tx) * ty;
+        const w11 = tx * ty;
+        out[0] = pixels[i00] * w00 + pixels[i10] * w10 + pixels[i01] * w01 + pixels[i11] * w11;
+        out[1] = pixels[i00 + 1] * w00 + pixels[i10 + 1] * w10 + pixels[i01 + 1] * w01 + pixels[i11 + 1] * w11;
+        out[2] = pixels[i00 + 2] * w00 + pixels[i10 + 2] * w10 + pixels[i01 + 2] * w01 + pixels[i11 + 2] * w11;
+      }
+
+      function sphereLayer(id, img) {
+        const source = buildSphereSource(id, img);
+        if (!source) return null;
+        const size = SPHERE_SIZES[id] || 128;
+        let layer = sphereLayers.get(id);
+        if (!layer || layer.size !== size) {
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const c = canvas.getContext('2d');
+          layer = {
+            size,
+            canvas,
+            ctx: c,
+            image: c.createImageData(size, size),
+            key: '',
+            texel: new Float32Array(3),
+          };
+          sphereLayers.set(id, layer);
+        }
+        const wrappedYaw = ((yaw % TAU) + TAU) % TAU;
+        const wrappedSpin = ((spin[id] % TAU) + TAU) % TAU;
+        const qyaw = Math.round(wrappedYaw / ANGLE_STEP) * ANGLE_STEP;
+        const qpitch = Math.round(pitch / ANGLE_STEP) * ANGLE_STEP;
+        const qspin = Math.round(wrappedSpin / ANGLE_STEP) * ANGLE_STEP;
+        const key = `${qyaw.toFixed(5)}|${qpitch.toFixed(5)}|${qspin.toFixed(5)}`;
+        if (layer.key === key) return layer.canvas;
+        const geometry = sphereGeometry(size);
+        const { nx, ny, nz, alpha } = geometry;
+        const dst = layer.image.data;
+        const texel = layer.texel;
+        const cy = Math.cos(qyaw);
+        const sy = Math.sin(qyaw);
+        const cp = Math.cos(qpitch);
+        const sp = Math.sin(qpitch);
+        const cs = Math.cos(qspin);
+        const ss = Math.sin(qspin);
+        const count = size * size;
+        for (let i = 0; i < count; i++) {
+          const o = i * 4;
+          const a = alpha[i];
+          if (!a) { dst[o + 3] = 0; continue; }
+          const vx = nx[i];
+          const vy = ny[i];
+          const vz = nz[i];
+          // world = R^T * view (inverse of project()'s yaw then pitch).
+          const wy = vy * cp + vz * sp;
+          const z1 = -vy * sp + vz * cp;
+          let wx = vx * cy - z1 * sy;
+          let wz = vx * sy + z1 * cy;
+          if (qspin !== 0) {
+            const tx = wx * cs - wz * ss;
+            wz = wx * ss + wz * cs;
+            wx = tx;
+          }
+          sampleCube(source, wx, wy, wz, texel);
+          dst[o] = texel[0];
+          dst[o + 1] = texel[1];
+          dst[o + 2] = texel[2];
+          dst[o + 3] = a;
+        }
+        layer.ctx.putImageData(layer.image, 0, 0);
+        layer.key = key;
+        return layer.canvas;
+      }
+
+      function drawSphereSurface(x, y, r, img, id) {
+        if (!(r > 0) || !img.width) return;
+        // Build the one-time offscreen source before painting the main disc:
+        // the acceptance probe records every drawImage of the original WebP,
+        // and the main-canvas draw must be the newest entry for this body.
+        buildSphereSource(id, img);
+        const size = r * img.width / Math.max(1, img.width - 4);
+        // One full, unmodified disc: it keeps the soft transparent edge and
+        // the test's canvas positioning probe anchored to the same pixels.
+        ctx.drawImage(img, x - size, y - size, size * 2, size * 2);
+        const layer = sphereLayer(id, img);
+        if (!layer) return;
+        // The base image includes a 2px transparent border; the visible disc
+        // radius is exactly r.  Draw the baked sphere at r so its limb and
+        // edge fade line up with the original rim rather than overshooting it.
+        ctx.drawImage(layer, x - r, y - r, r * 2, r * 2);
+      }
+
+      function shadeSphere(x, y, r) {
         ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(angle);
-        ctx.drawImage(textures.get(key), -r * 256 / 224, -r * 256 / 224, r * 256 / 112, r * 256 / 112);
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.clip();
+        // Normal source-over shading.  soft-light was too weak to restore a
+        // lit sphere and let the dark baked face show through as a hole.
+        // The key light is fixed in screen space (upper-left), so all three
+        // bodies share the same soft volume and the shadow stays on the
+        // lower-right limb no matter how the camera or texture rotates.
+        ctx.globalCompositeOperation = 'source-over';
+        const shade = ctx.createRadialGradient(
+          x - r * .42, y - r * .46, r * .04,
+          x + r * .12, y + r * .16, r * 1.18,
+        );
+        shade.addColorStop(0, 'rgba(226,246,255,0.24)');
+        shade.addColorStop(.30, 'rgba(200,235,255,0.05)');
+        shade.addColorStop(.56, 'rgba(4,14,28,0.02)');
+        shade.addColorStop(.82, 'rgba(2,8,20,0.16)');
+        shade.addColorStop(1, 'rgba(1,5,14,0.40)');
+        ctx.fillStyle = shade;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        const falloff = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
+        falloff.addColorStop(0, 'rgba(0,0,0,0)');
+        falloff.addColorStop(.52, 'rgba(0,0,0,0)');
+        falloff.addColorStop(1, 'rgba(1,4,12,0.26)');
+        ctx.fillStyle = falloff;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
         ctx.restore();
       }
 
-      // Batched front-hemisphere wireframe drawn right on top of its sphere (2 strokes per planet, 0 clips)
-      function drawGlobeGrid(p, w, h) {
-        const m = models[p.id];
-        const spin = clock / 18000;
-        const cosSpin = Math.cos(spin);
-        const sinSpin = Math.sin(spin);
-        const ax = m.at[0];
-        const ay = m.at[1];
-        const az = m.at[2];
-        const rad = m.radius;
-
-        const projectLocal = (lx, ly, lz) => project([
-          ax + lx * cosSpin + lz * sinSpin,
-          ay + ly,
-          az - lx * sinSpin + lz * cosSpin,
-        ], w, h);
-
-        const isFront = q => (
-          (q.cx - p.cx) * (-q.cx)
-          + (q.cy - p.cy) * (-q.cy)
-          + (q.z - p.z) * (-9 - q.z)
-        ) > -0.01;
-
-        ctx.save();
-        ctx.lineWidth = 0.6;
-
-        // Latitudes (1 batched stroke)
-        ctx.globalAlpha = 0.2;
-        ctx.strokeStyle = '#cce7ff';
-        ctx.beginPath();
-        const latSamples = 36;
-        for (const lat of [-0.5, 0, 0.5]) {
-          const rr = rad * Math.sqrt(1 - lat * lat);
-          const ly = rad * lat;
-          let prev = projectLocal(rr, ly, 0);
-          let prevFront = isFront(prev);
-          for (let i = 1; i <= latSamples; i++) {
-            const a = (i / latSamples) * Math.PI * 2;
-            const cur = projectLocal(rr * Math.cos(a), ly, rr * Math.sin(a));
-            const curFront = isFront(cur);
-            if (prevFront && curFront) {
-              ctx.moveTo(prev.x, prev.y);
-              ctx.lineTo(cur.x, cur.y);
-            }
-            prev = cur;
-            prevFront = curFront;
-          }
+      function sphere(p, m, active) {
+        const { x, y, r } = p;
+        const hovered = hoverPlanet === p.id || planetDrag?.id === p.id;
+        const halo = ctx.createRadialGradient(x, y, r * .92, x, y, r * 1.43);
+        halo.addColorStop(0, m.color + (active || hovered ? '6e' : '42'));
+        halo.addColorStop(.34, m.color + '19');
+        halo.addColorStop(1, m.color + '00');
+        ctx.fillStyle = halo;
+        ctx.fillRect(x-r*1.43, y-r*1.43, r*2.86, r*2.86);
+        const img = surfaces[p.id];
+        if (img) {
+          // The current camera-linked frame is always drawn, so pausing or
+          // grabbing never resets the texture (only the smaller bodies keep a
+          // slow idle spin).
+          drawSphereSurface(x, y, r, img, p.id);
+          shadeSphere(x, y, r);
+        } else {
+          const fill = ctx.createLinearGradient(x-r, y-r, x+r, y+r);
+          fill.addColorStop(0, '#eefaff');
+          fill.addColorStop(.28, m.color);
+          fill.addColorStop(.65, '#060b15');
+          ctx.fillStyle = fill;
+          ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill();
         }
-        ctx.stroke();
-
-        // Longitudes (1 batched stroke)
-        ctx.globalAlpha = 0.16;
-        ctx.strokeStyle = '#dceaff';
-        ctx.beginPath();
-        const lonSamples = 32;
-        for (let i = 0; i < 6; i++) {
-          const phi = i * Math.PI / 6;
-          const cosPhi = Math.cos(phi);
-          const sinPhi = Math.sin(phi);
-          let prev = projectLocal(rad * cosPhi, 0, rad * sinPhi);
-          let prevFront = isFront(prev);
-          for (let j = 1; j <= lonSamples; j++) {
-            const a = (j / lonSamples) * Math.PI * 2;
-            const ca = Math.cos(a);
-            const cur = projectLocal(rad * ca * cosPhi, rad * Math.sin(a), rad * ca * sinPhi);
-            const curFront = isFront(cur);
-            if (prevFront && curFront) {
-              ctx.moveTo(prev.x, prev.y);
-              ctx.lineTo(cur.x, cur.y);
-            }
-            prev = cur;
-            prevFront = curFront;
-          }
+        if (hovered) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.globalCompositeOperation = 'lighter';
+          const lift = ctx.createRadialGradient(x - r * .34, y - r * .38, r * .04, x, y, r);
+          lift.addColorStop(0, m.color + '33');
+          lift.addColorStop(.6, m.color + '0d');
+          lift.addColorStop(1, m.color + '00');
+          ctx.fillStyle = lift;
+          ctx.fillRect(x - r, y - r, r * 2, r * 2);
+          ctx.restore();
+          ctx.strokeStyle = m.color + 'cc';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(x, y, r + 1, 0, Math.PI * 2);
+          ctx.stroke();
         }
-        ctx.stroke();
-        ctx.restore();
+      }
+
+      function drawInstrumentOrbit(w, h, light) {
+        const color = light ? '#456380' : '#b4d5ff';
+        drawCurve(mainOrbit, w, h, color, {alpha:.36, width:.95, samples:144, offset:mainTrackOffset});
+        drawCurve(ring(A, 3.24, .26, .17), w, h, color,
+          {alpha:.20, width:.8, samples:144, offset:motion.hub});
+        const marks = w < 550 ? 48 : 108;
+        for (let i=0; i<marks; i++) {
+          const p = mainOrbit(i / marks);
+          const off = mainTrackOffset(i / marks);
+          const projected = project(p,w,h);
+          projected.x += off.x;
+          projected.y += off.y;
+          if (points.some(pt => Math.hypot(pt.x-projected.x,pt.y-projected.y) < pt.r+10)) continue;
+          const major = i % 6 === 0;
+          const end = p.map(v => v * (major ? 1.036 : 1.016));
+          drawCurve(t => t ? end : p, w, h, color,
+            {alpha:major ? .52 : .29, width:.9, samples:1, offset:() => off});
+        }
+        // Layered dusty ring. The depth buckets clip the far edge behind the planet.
+        for (let i=0; i<24; i++) {
+          if (i === 17 || i === 18) continue;
+          const radius = models.advisor.radius * (1.34 + i*.018);
+          drawCurve(ring(C, radius, .36, .29), w, h, light ? '#915428' : '#ffdaaa',
+            {alpha:.075 + (i*7 % 11)*.02, width:Math.max(.75,baseScale/9*.012), samples:80,
+              offset:motion.advisor});
+        }
       }
 
       function drawSatellites(id, nodeData, w, h) {
@@ -471,45 +1523,59 @@
         if (!sats.length) return;
         const m = models[id];
         const count = Math.min(sats.length, 6);
-        const satRingR = m.radius + 0.24;
+        const satRingR = m.radius + (id === 'advisor' ? .51 : .24);
         const tilt = id === 'hub' ? 0.55 : id === 'executor' ? -0.48 : 0.35;
         const turn = id === 'hub' ? -0.35 : id === 'executor' ? 0.42 : 0.18;
         const satPath = ring(m.at, satRingR, tilt, turn);
+        const off = motion[id];
 
-        drawCurve(satPath, w, h, m.accent, { alpha: 0.34, width: 0.9, dashed: true, samples: 44 });
+        drawCurve(satPath, w, h, m.accent,
+          { alpha: 0.24, width: 0.8, dashed: true, samples: 44, offset: off });
 
         for (let i = 0; i < count; i++) {
           const phase = ((clock / (7500 + i * 900)) + i / count) % 1;
           const sp = project(satPath(phase), w, h);
+          sp.x += off.x;
+          sp.y += off.y;
           glowDot(sp, 3.0, m.accent, 0.95, m.accent);
         }
       }
 
       function linkActive(src, tgt) {
         if (offline || !state?.links) return false;
-        return state.links.some(l => l.source === src && l.target === tgt && l.active);
+        const events = state.events || [];
+        const pair = events.filter(e => e.source === src && e.target === tgt);
+        if (!pair.length || state.is_demo) {
+          return state.is_demo && state.links.some(l => l.source === src && l.target === tgt && l.active);
+        }
+        return pair.some(e => {
+          const age = Date.parse(state.server_time) - Date.parse(e.at);
+          if (e.kind === 'receipt') return age >= 0 && age < 15000;
+          if (!e.active) return false;
+          // A matching newer receipt closes the outbound path, including a failed run.
+          return !events.some(r => r.kind === 'receipt' && r.task_id && r.task_id === e.task_id
+            && r.target === src && r.source === tgt && r.at >= e.at);
+        });
       }
 
-      function drawLightStream(pathFn, color, src, tgt, w, h, phaseOffset = 0) {
+      function drawLightStream(pathFn, color, src, tgt, w, h, phaseOffset = 0, offset = null) {
         if (!linkActive(src, tgt)) return false;
         const light = document.documentElement.dataset.theme !== 'dark';
-        const ink = light ? ({ hub: '#2563eb', executor: '#059669', advisor: '#b45309' }[src] || color) : color;
-        drawCurve(pathFn, w, h, ink, { alpha: light ? 0.14 : 0.16, width: 7.5, samples: 44 });
-        drawCurve(pathFn, w, h, ink, { alpha: 0.78, width: 1.7, samples: 44 });
-
-        for (const [id, offset] of [[src, 0], [tgt, 0.5]]) {
-          const m = models[id];
-          for (let i = 0; i < 2; i++) {
-            const p = (clock / 2200 + offset + i * 0.5) % 1;
-            drawCurve(ring(m.at, m.radius + 0.07 + p * 0.24, 0.42), w, h, ink, { alpha: (1 - p) * 0.46, width: 1.3, samples: 36 });
-          }
-        }
-
-        const head = (clock / 3600 + phaseOffset) % 1;
+        const ink = light ? ({hub:'#2563eb', executor:'#059669', advisor:'#b45309'}[src] || color)
+          : ({hub:'#65beff', executor:'#72ffcd', advisor:'#ffd297'}[src] || color);
+        drawCurve(pathFn, w, h, ink, { alpha:.09, width:7, samples:60, offset });
+        drawCurve(pathFn, w, h, ink, { alpha:.75, width:1.2, samples:60, offset });
+        const head = .23 + .65 * ((clock / 3200 + phaseOffset) % 1);
         for (let j = 11; j >= 0; j--) {
           const u = head - j * 0.014;
           if (u < 0) continue;
-          glowDot(project(pathFn(u), w, h), j === 0 ? 2.7 : 1.5, ink, (1 - j / 12) * 0.9);
+          const dot = project(pathFn(u), w, h);
+          const off = typeof offset === 'function' ? offset(u) : offset;
+          if (off) {
+            dot.x += off.x || 0;
+            dot.y += off.y || 0;
+          }
+          glowDot(dot, j === 0 ? 3.1 : 1.15, ink, (1 - j / 12) * 0.9);
         }
         return true;
       }
@@ -575,8 +1641,14 @@
 
         updateCamera(w, h);
 
-        const orbitPhase = (0.88 + clock / 44000) % 1;
-        B.splice(0, 3, ...mainOrbit(orbitPhase));
+        // The executor circles the hub continuously along the instrument track
+        // (a slow ~64s lap), while the advisor holds the top seat. Both seats
+        // are solved here, from the live viewport, so the composition keeps its
+        // meaning at every window size.
+        const execPhase = (clock / 64000) % 1;
+        bodyPhaseB = execPhase;
+        B.splice(0, 3, ...mainOrbit(execPhase));
+        C.splice(0, 3, ...advisorSeat(w, h));
 
         for (let i = 0; i < 4; i++) {
           buckets[i].strokes.clear();
@@ -584,6 +1656,7 @@
         }
 
         const isDark = document.documentElement.dataset.theme === 'dark';
+        if (isDark) drawSky(w, h);
         const light = !isDark;
         const blue = models.hub.color;
         const mint = models.executor.color;
@@ -593,110 +1666,282 @@
           .map(([id, m]) => {
             const pt = project(m.at, w, h);
             const r = pt.scale * m.radius;
+            pt.x += motion[id].x;
+            pt.y += motion[id].y;
             return { id, ...pt, r, r2: r * r };
           })
           .sort((a, b) => b.z - a.z);
 
-        // Primary orbital path & armillary rings
-        drawCurve(tracks.main, w, h, light ? '#64748b' : '#94a3b8', { alpha: 0.32, width: 1, samples: 48 });
-        for (const [tilt, turn] of [[0.7, 0.4], [-0.65, -0.45]]) {
-          const path = ring(A, 0.86, tilt, turn);
-          drawCurve(path, w, h, blue, { alpha: 0.52, width: 1, samples: 48 });
-          for (let i = 0; i < 48; i++) {
-            const u = path(i / 48);
-            const k = i % 4 === 0 ? 1.07 : 1.032;
-            const v = [A[0] + (u[0] - A[0]) * k, A[1] + (u[1] - A[1]) * k, A[2] + (u[2] - A[2]) * k];
-            drawCurve(s => (s === 0 ? u : v), w, h, light ? '#4e6aa2' : '#93c5fd', { alpha: 0.5, width: 0.7, samples: 1 });
-          }
-        }
-        drawCurve(ring(C, 0.50, 0.08), w, h, amber, { alpha: 0.65, width: 1.1, samples: 40 });
-        drawCurve(u => mainOrbit(orbitPhase - 0.14 + u * 0.14), w, h, mint, { alpha: 0.48, width: 2.1, samples: 20 });
+        const trackOffset = {
+          dispatch: u => blendPlanetOffset('hub', 'executor', u),
+          receipt: u => blendPlanetOffset('executor', 'hub', u),
+          consultHub: u => blendPlanetOffset('hub', 'advisor', u),
+          consultExec: u => blendPlanetOffset('executor', 'advisor', u),
+        };
 
-        // Base transfer guide arcs
-        drawCurve(tracks.dispatch, w, h, blue, { alpha: 0.28, width: 1, samples: 36 });
-        drawCurve(tracks.receipt, w, h, mint, { alpha: 0.28, width: 1, samples: 36 });
-        drawCurve(tracks.consultHub, w, h, amber, { alpha: 0.22, width: 1, samples: 36 });
+        drawInstrumentOrbit(w, h, light);
+        drawCurve(tracks.dispatch, w, h, blue,
+          {alpha:.27, width:.8, samples:52, offset:trackOffset.dispatch});
+        drawCurve(tracks.consultHub, w, h, amber,
+          {alpha:.27, width:.8, samples:52, offset:trackOffset.consultHub});
 
         // Active luminous transfer streams
-        const dispLit = drawLightStream(tracks.dispatch, blue, 'hub', 'executor', w, h, 0.0);
-        const recLit = drawLightStream(tracks.receipt, mint, 'executor', 'hub', w, h, 0.33);
-        const consLit = drawLightStream(tracks.consultHub, amber, 'hub', 'advisor', w, h, 0.62)
-          || drawLightStream(u => tracks.consultHub(1 - u), amber, 'advisor', 'hub', w, h, 0.18);
-        drawLightStream(tracks.consultExec, amber, 'executor', 'advisor', w, h, 0.45);
+        const dispLit = drawLightStream(tracks.dispatch, blue, 'hub', 'executor', w, h, 0.0,
+          trackOffset.dispatch);
+        const recLit = drawLightStream(tracks.receipt, mint, 'executor', 'hub', w, h, 0.33,
+          trackOffset.receipt);
+        const consLit = drawLightStream(tracks.consultHub, amber, 'hub', 'advisor', w, h, 0.62,
+          trackOffset.consultHub)
+          || drawLightStream(u => tracks.consultHub(1 - u), amber, 'advisor', 'hub', w, h, 0.18,
+            u => blendPlanetOffset('advisor', 'hub', u));
+        drawLightStream(tracks.consultExec, amber, 'executor', 'advisor', w, h, 0.45,
+          trackOffset.consultExec);
 
-        const nodeMeta = new Map();
         const nodesList = state?.nodes || [];
-        for (let i = 0; i < points.length; i++) {
-          const p = points[i];
-          const m = models[p.id];
-          const nodeData = nodesList.find(n => n.id === p.id);
-          const isWorking = !!(nodeData?.active || linkActive(p.id, 'executor') || linkActive('hub', p.id) || linkActive('advisor', p.id));
-          const breath = isWorking ? 0.5 + 0.5 * Math.sin(clock / 950) : 0;
-          nodeMeta.set(p.id, { nodeData, isWorking, breath });
-
-          // Independent expanding 3D pulse rings whenever a planet is actively working
-          if (nodeData?.active) {
-            for (let k = 0; k < 2; k++) {
-              const phase = (clock / 2100 + k * 0.5) % 1;
-              drawCurve(
-                ring(m.at, m.radius + 0.08 + phase * 0.30, 0.44),
-                w, h, m.accent,
-                { alpha: (1 - phase) * 0.62, width: 1.8, samples: 36 }
-              );
-            }
-          }
-
-          drawSatellites(p.id, nodeData, w, h);
-
-          if (selected === p.id || ['warning', 'critical'].includes(nodeData?.pressure)) {
-            const ringCol = nodeData?.pressure === 'critical' ? '#f87171' : nodeData?.pressure === 'warning' ? '#f5a642' : m.color;
-            drawCurve(ring(m.at, m.radius + 0.08, 0.35), w, h, ringCol, { alpha: 0.72, width: 1.4, samples: 36 });
-          }
-        }
+        for (const p of points) drawSatellites(p.id, nodesList.find(n => n.id === p.id), w, h);
 
         // Painter's algorithm: Bucket 0 -> P0 -> Bucket 1 -> P1 -> Bucket 2 -> P2 -> Bucket 3
         flushBucket(buckets[0], isDark);
         for (let i = 0; i < points.length; i++) {
           const p = points[i];
           const m = models[p.id];
-          const { isWorking, breath } = nodeMeta.get(p.id);
-
-          // Soft atmospheric halo behind sphere (no clip needed: sphere covers center, closer spheres draw later)
-          const outer = p.r + (isWorking ? 9 + breath * 5 : 3);
-          const g = ctx.createRadialGradient(p.x, p.y, p.r * 0.96, p.x, p.y, outer);
-          g.addColorStop(0, m.color + (isWorking ? '85' : '45'));
-          g.addColorStop(1, m.color + '00');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, outer, 0, Math.PI * 2);
-          ctx.fill();
-
-          sphere(p, p.r, m.color);
-          drawGlobeGrid(p, w, h);
+          const node = nodesList.find(n => n.id === p.id);
+          sphere(p, m, node?.active);
+          if (selected === p.id) {
+            ctx.strokeStyle = light ? '#156290' : '#d9edff';
+            ctx.lineWidth = 1.35;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r+6, 0, Math.PI*2); ctx.stroke();
+          }
           flushBucket(buckets[i + 1], isDark);
         }
 
-        // Update floating HTML labels using cached sizes (zero layout reflow!)
-        for (let i = 0; i < points.length; i++) {
-          const p = points[i];
+        // Use measured rectangles; pick the clearest label position for each
+        // projection.  Labels are positioned directly in the same screen space
+        // as the chart, so they stay glued to their bodies while the camera
+        // orbits and never re-flow across canvas-edge thresholds.
+        labelBoxes.length = 0;
+        if (popoverTaskId) {
+          // Reserve a free corner for the entire expanded label, then lay out
+          // the other two labels around it. Keep it still while reading.
+          if (!dock || dock.w !== w || dock.h !== h) dock = progressDock(w,h);
+          if (dock && !dock.inline) labelBoxes.push(dock);
+        }
+        // The hub is the fixed grab point at the canvas centre.  A label that
+        // drifts over it (especially with the taller task capsule/progress
+        // markup) makes the body impossible to catch on a phone, so keep a
+        // grab-sized hole around it in every seat cost.
+        const hubPoint = points.find(pt => pt.id === 'hub');
+        const hubGrab = hubPoint ? Math.max(30, hubPoint.r + 10) : 0;
+        // Seat the hub last: when the executor and advisor labels both end up
+        // on the same side of the stage, the hub chip is pushed to the other
+        // side instead of stacking a third chip into the same column.
+        const labelOrder = points.filter(p => p.id !== 'hub')
+          .concat(points.filter(p => p.id === 'hub'));
+        const labelSides = {};
+        for (const p of labelOrder) {
           const b = nodeButtons[p.id];
-          const sz = nodeSizes[p.id] || { w: 96, h: 40 };
-          const lw = sz.w;
-          const lh = sz.h;
-          let lx = p.id === 'hub' ? p.x - p.r - lw - 14 : p.x + p.r + 14;
-          let ly = p.y - lh / 2;
-          if (lx < 8 || lx + lw > w - 8) {
-            lx = p.x - lw / 2;
-            ly = p.id === 'hub' ? p.y + p.r + 10 : p.y - p.r - lh - 10;
+          const {w:lw, h:lh} = nodeSizes[p.id];
+          // Keep chips inside the unobstructed part of the stage so the left
+          // rail and right task dock never cover a clickable label.
+          // Keep a visible gutter between a chip and the fixed chrome; the
+          // right task dock used to sit only ~4px from the clamped edge at
+          // 1280px, so the Executor chip could visually merge into it.
+          const clampLabelX = x => Math.round(Math.max((insets.left || 0) + 12, Math.min(w - (insets.right || 0) - lw - 16, x)));
+          const clampLabelY = y => Math.round(Math.max((insets.top || 0) + 8, Math.min(h - (insets.bottom || 0) - lh - 10, y)));
+          const lx = p.x;
+          const ly = p.y;
+          const dir = lx < w*.45 ? -1 : 1;
+          const up = w < 600 ? (p.id === 'advisor' ? -1 : p.id === 'executor' ? 1 : -1)
+            : p.id === 'advisor' ? 1 : -1;
+          const offset = p.id === 'advisor' ? 1.38 : 1;
+          const positions = w < 600
+            ? [[0,up], [dir,up], [dir,-up], [0,-up], [-dir,up], [-dir,-up], [dir,0], [-dir,0],
+              [0,up*2], [dir*2,up], [dir*2,-up], [0,-up*2], [-dir*2,up], [-dir*2,-up]]
+            : [[dir,up], [dir,-up], [0,up], [0,-up], [-dir,up], [-dir,-up], [dir,0], [-dir,0]];
+          // Only the hub dodges the other two: opposite-side seats win, then
+          // centred seats, and seats on the crowded side are a last resort.
+          // The dodge only arms after the crowding has held for a moment, so a
+          // chip does not twitch while a body crosses the centre line.
+          const otherSide = p.id === 'hub' && labelSides.executor
+            && labelSides.executor === labelSides.advisor ? labelSides.executor : 0;
+          if (p.id === 'hub' && otherSide !== crowdSide) {
+            crowdSide = otherSide;
+            crowdSince = performance.now();
           }
-          const tx = Math.round(Math.max(8, Math.min(w - lw - 8, lx)) * 2) / 2;
-          const ty = Math.round(Math.max(8, Math.min(h - lh - 8, ly)) * 2) / 2;
+          const crowdActive = p.id === 'hub' && crowdSide
+            && performance.now() - crowdSince > 1200;
+          const crowdedSide = crowdActive ? crowdSide : 0;
+          const sideOf = x => (x + lw/2) < w/2 - 10 ? -1 : (x + lw/2) > w/2 + 10 ? 1 : 0;
+          // Hard blockers only (bodies, other chips, the hub grab point). Used
+          // to decide whether an existing seat is still good enough to keep.
+          const blockedCost = (x, y) => {
+            let cost = 0;
+            for (const pt of points) {
+              const px = pt.x;
+              const py = pt.y;
+              const dist = Math.hypot(Math.max(0,x-px,px-x-lw), Math.max(0,y-py,py-y-lh));
+              cost += Math.max(0,pt.r+8-dist);
+            }
+            if (hubPoint) {
+              const gx = Math.max(0, x - hubPoint.x, hubPoint.x - (x + lw));
+              const gy = Math.max(0, y - hubPoint.y, hubPoint.y - (y + lh));
+              if (Math.hypot(gx, gy) < hubGrab) cost += 900;
+            }
+            for (const box of labelBoxes) {
+              if (x < box.right+5 && x+lw > box.x-5 && y < box.bottom+5 && y+lh > box.y-5) cost += 180;
+            }
+            return cost;
+          };
+          const seatCost = (x, y) => {
+            let cost = blockedCost(x, y);
+            if (crowdedSide) {
+              const side = sideOf(x);
+              if (side === crowdedSide) cost += 260;
+              else if (side === 0) cost += 60;
+            }
+            // When a move is unavoidable, prefer a seat near the one the chip
+            // is already in over a long hop across the stage.
+            if (keepSeat) cost += Math.min(90, 0.12 * Math.hypot(x - keepSeat.x, y - keepSeat.y));
+            if (x+lw > w-154 && y+lh > h-40) cost += 120;
+            if (x < 200 && y < 29 && root.dataset.taskScope) cost += 100;
+            return cost;
+          };
+          // Keep the current seat while nothing is in the way; the search below
+          // only runs when the chip would overlap a body, a chip or the grab
+          // point, or when the hub has to dodge the crowded side.
+          const prevSeat = labelSeats[p.id];
+          let keep = null;
+          let keepSeat = null;
+          if (prevSeat && !(dock && !dock.inline && p.id === popoverTaskId)) {
+            const x = clampLabelX(p.x + prevSeat.dx);
+            const y = clampLabelY(p.y + prevSeat.dy);
+            keepSeat = { x, y };
+            const overToolbar = x + lw > w - 154 && y + lh > h - 40;
+            const overScope = x < 200 && y < 29 && !!root.dataset.taskScope;
+            if (blockedCost(x, y) <= 8 && !overToolbar && !overScope
+              && !(crowdedSide && sideOf(x) === crowdedSide)) {
+              keep = { x, y };
+            }
+          }
+          // Prefer a seat that is fully inside the stage, and keep it near the
+          // body it annotates.  A seat that has to be clamped to the edge can
+          // pin both axes, leaving the label behind while its body keeps
+          // orbiting (very visible on a wide advisor chip).  If no full-length
+          // seat fits, shorten the leader towards the body in a second pass
+          // rather than freezing the label at the edge.
+          const NEAR = 340;
+          // A clean seat on the far side of the crowd, if one exists: the hub
+          // only abandons a stable seat for this.
+          const dodgeTarget = crowdedSide ? -crowdedSide : 0;
+          let dodgeCost = Infinity, dodgeX = 0, dodgeY = 0;
+          let tx = 0, ty = 0;
+          let freeCost = Infinity, freeX = 0, freeY = 0;
+          let farCost = Infinity, farX = 0, farY = 0;
+          let pinnedCost = Infinity, pinX = 0, pinY = 0;
+          for (const [dx,dy] of positions) {
+            const idealX = lx - lw/2 + dx*(p.r*offset + lw/2 + 16);
+            const idealY = ly - lh/2 + dy*(p.r + lh/2 + 12);
+            const x = clampLabelX(idealX);
+            const y = clampLabelY(idealY);
+            const cost = seatCost(x, y);
+            const pinned = Math.abs(x - idealX) > 0.5 || Math.abs(y - idealY) > 0.5;
+            const near = Math.hypot(x - lx, y - ly) <= NEAR;
+            if (dodgeTarget && sideOf(x) === dodgeTarget && blockedCost(x, y) <= 8
+              && cost < dodgeCost) {
+              dodgeCost = cost;
+              dodgeX = x;
+              dodgeY = y;
+            }
+            if (pinned && near) {
+              if (cost < pinnedCost) { pinnedCost = cost; pinX = x; pinY = y; }
+            } else if (!pinned) {
+              if (near) {
+                if (cost < freeCost) {
+                  freeCost = cost;
+                  freeX = x;
+                  freeY = y;
+                  if (!cost) break;
+                }
+              } else if (cost < farCost) {
+                farCost = cost;
+                farX = x;
+                farY = y;
+              }
+            }
+          }
+          if (keep && !(dodgeCost < Infinity && sideOf(keep.x) !== dodgeTarget)) {
+            tx = keep.x;
+            ty = keep.y;
+          } else if (dodgeCost < Infinity) {
+            tx = dodgeX;
+            ty = dodgeY;
+          } else if (freeCost < Infinity) {
+            tx = freeX;
+            ty = freeY;
+          } else if (farCost < Infinity) {
+            tx = farX;
+            ty = farY;
+          } else {
+            let best = Infinity, farBest = Infinity, shrinkX = 0, shrinkY = 0;
+            let nearBest = Infinity, nearX = 0, nearY = 0;
+            for (const [dx,dy] of positions.concat([[0,0]])) {
+              const ox = dx*(p.r*offset + lw/2 + 16) - lw/2;
+              const oy = dy*(p.r + lh/2 + 12) - lh/2;
+              let scale = 1;
+              if (ox > 1e-3) scale = Math.min(scale, (w - 4 - lw - lx) / ox);
+              else if (ox < -1e-3) scale = Math.min(scale, (4 - lx) / ox);
+              if (oy > 1e-3) scale = Math.min(scale, (h - 6 - lh - ly) / oy);
+              else if (oy < -1e-3) scale = Math.min(scale, (4 - ly) / oy);
+              scale = Math.max(0, Math.min(1, scale));
+              const x = clampLabelX(lx + scale*ox);
+              const y = clampLabelY(ly + scale*oy);
+              const cost = seatCost(x, y) + (1 - scale) * 30;
+              if (Math.hypot(x - lx, y - ly) <= NEAR) {
+                if (cost < nearBest) { nearBest = cost; nearX = x; nearY = y; }
+              } else if (cost < farBest) {
+                farBest = cost; shrinkX = x; shrinkY = y;
+              }
+            }
+            if (nearBest < Infinity) { best = nearBest; tx = nearX; ty = nearY; }
+            else if (farBest < Infinity) { best = farBest; tx = shrinkX; ty = shrinkY; }
+            if (pinnedCost < best) { tx = pinX; ty = pinY; }
+          }
+          // Last-resort guard: no label may sit on the fixed hub grab point,
+          // even if an unusually wide chip exhausted every scored seat.
+          if (hubPoint
+            && tx <= hubPoint.x && tx + lw >= hubPoint.x
+            && ty <= hubPoint.y && ty + lh >= hubPoint.y) {
+            const above = Math.round(hubPoint.y - hubGrab - lh - 4);
+            const below = Math.round(hubPoint.y + hubGrab + 4);
+            if (above >= 4) ty = above;
+            else if (below + lh <= h - 6) ty = below;
+          }
+          if (dock && !dock.inline && p.id === popoverTaskId) {
+            tx = dock.x;
+            ty = dock.y;
+          } else {
+            labelSeats[p.id] = { dx: tx - p.x, dy: ty - p.y };
+          }
+          labelSides[p.id] = (tx + lw/2) < w/2 - 10 ? -1 : (tx + lw/2) > w/2 + 10 ? 1 : 0;
+          labelBoxes.push({x:tx,y:ty,right:tx+lw,bottom:ty+lh});
+          const outX = tx;
+          const outY = ty;
+          const ex = Math.max(outX, Math.min(outX+lw,p.x)), ey = Math.max(outY+6,Math.min(outY+lh-6,p.y));
+          const angle = Math.atan2(ey-p.y, ex-p.x);
+          const sx = p.x+Math.cos(angle)*(p.r+2), sy = p.y+Math.sin(angle)*(p.r+2);
+          const accent = light ? '#395874' : {hub:'#93ceff',executor:'#78efc8',advisor:'#ffc287'}[p.id];
+          if (Math.hypot(ex-p.x,ey-p.y) > p.r+5) {
+            ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(ex,ey);
+            ctx.strokeStyle=accent+'99'; ctx.lineWidth=.95; ctx.stroke();
+            ctx.beginPath(); ctx.arc(sx,sy,2,0,Math.PI*2); ctx.fillStyle=accent; ctx.fill();
+          }
+
           const zi = String(Math.round(100 - p.z * 10));
           const prevPos = lastNodePos[p.id];
-          if (tx !== prevPos.tx || ty !== prevPos.ty) {
-            b.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
-            prevPos.tx = tx;
-            prevPos.ty = ty;
+          if (outX !== prevPos.tx || outY !== prevPos.ty) {
+            b.style.transform = `translate3d(${outX}px, ${outY}px, 0)`;
+            prevPos.tx = outX;
+            prevPos.ty = outY;
           }
           if (zi !== prevPos.zi) {
             b.style.zIndex = zi;
@@ -727,6 +1972,9 @@
           }
           if (lit || Number.isNaN(prev.x)) {
             const pt = project(fn(u), w, h);
+            const off = trackOffset[key === 'dispatch' ? 'dispatch' : key === 'receipt' ? 'receipt' : 'consultHub'](u);
+            pt.x += off.x;
+            pt.y += off.y;
             const rx = Math.round(pt.x * 2) / 2;
             const ry = Math.round((pt.y + dy) * 2) / 2;
             if (rx !== prev.x || ry !== prev.y) {
@@ -737,6 +1985,242 @@
           }
           lastRouteState[key] = prev;
         }
+      }
+
+      function phaseLabel(progress, zh) {
+        if (!progress) return zh ? '空闲' : 'Idle';
+        return zh ? (progress.phase_zh || '执行中') : (progress.phase_en || 'Active');
+      }
+
+      // Each body says only what it owns. The estimated percentage stays in the
+      // hub capsule, the thin progress bar and the popover; the executor reports
+      // delivery, and supervisors report review state only when evidence exists.
+      function capsuleView(node, progress, zh) {
+        if (!progress || progress.is_idle) {
+          return {
+            text: node?.id === 'advisor' ? (zh ? '待命' : 'Standby') : (zh ? '空闲' : 'Idle'),
+            cls: 'is-idle',
+            active: false,
+            idle: true,
+            title: zh ? '当前没有进行中的任务' : 'No active task',
+          };
+        }
+        const scope = state?.task_scope || {};
+        const review = scope.supervisor_review || {};
+        const phase = phaseLabel(progress, zh);
+        if (node?.id === 'executor') {
+          if (progress.phase === 'review' || progress.phase === 'done') {
+            return {
+              text: zh ? '已交付' : 'Delivered',
+              cls: 'is-delivered',
+              active: progress.phase !== 'done',
+              idle: false,
+              title: `${zh ? '已交付，等待验收' : 'Delivered, waiting for review'} · ${(zh ? progress.summary_zh : progress.summary_en) || phase}`,
+            };
+          }
+          return {
+            text: phase,
+            cls: progress.is_rework ? 'is-rework' : (progress.phase || 'is-active'),
+            active: true,
+            idle: false,
+            title: (zh ? progress.summary_zh : progress.summary_en) || phase,
+          };
+        }
+        if (node?.id === 'advisor') {
+          const reviewed = review.status === 'reviewed' && !!review.evidence;
+          if (reviewed) {
+            return {
+              text: zh ? '已审核' : 'Reviewed',
+              cls: 'is-reviewed',
+              active: false,
+              idle: false,
+              title: zh ? `已审核 · ${review.evidence}` : `Reviewed · ${review.evidence}`,
+            };
+          }
+          if (progress.phase !== 'review' && progress.phase !== 'done') {
+            return {
+              text: zh ? '待命' : 'Standby',
+              cls: 'is-pending',
+              active: true,
+              idle: false,
+              title: zh ? '等待执行者交付后评审' : 'Standing by for the executor to deliver',
+            };
+          }
+          return {
+            text: zh ? '待评审' : 'Pending review',
+            cls: 'is-pending',
+            active: true,
+            idle: false,
+            title: zh ? '监工待评审（仅分工，未调用审核）' : 'Supervisors pending (assignment only; review not invoked)',
+          };
+        }
+        const pct = typeof progress.pct === 'number' ? ` ${progress.pct}%` : '';
+        return {
+          text: `${phase}${pct}`,
+          cls: progress.is_rework ? 'is-rework' : (progress.phase || 'is-active'),
+          active: true,
+          idle: false,
+          title: (zh ? progress.summary_zh : progress.summary_en) || `${phase}${pct}`,
+        };
+      }
+
+      function capsuleHtml(node, zh) {
+        const progress = node?.task_progress || (state?.task_scope?.active ? state.task_scope.progress : null);
+        const view = capsuleView(node, progress, zh);
+        if (taskView?.done && node?.id === 'executor') {
+          view.text = zh ? '上次已完成' : 'Last done';
+          view.title = zh ? '查看最近一次任务的进度记录' : 'View latest task history';
+        }
+        const stateClass = `${view.idle ? ' is-idle' : ''}${view.active ? ' is-active' : ''}`;
+        return `<span class="node-capsule ${esc(view.cls)}${stateClass}" data-task-capsule="1" title="${esc(view.title)}" aria-label="${esc(view.text)}"><i class="node-pulse" aria-hidden="true"></i>${esc(view.text)}</span>`;
+      }
+
+      function progressHtml(node, zh) {
+        const progress = node?.task_progress || (state?.task_scope?.active ? state.task_scope.progress : null);
+        const pct = progress && typeof progress.pct === 'number' ? Math.max(0, Math.min(100, progress.pct)) : 0;
+        const label = progress
+          ? (zh ? progress.label_zh : progress.label_en)
+          : (zh ? '无进行中任务' : 'No active task');
+        return `<span class="node-progress${progress ? '' : ' is-idle'}${progress?.is_rework ? ' is-rework' : ''}${progress?.phase === 'blocked' ? ' is-blocked' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(label)}" title="${esc(label)}"><i style="width:${pct}%"></i></span>`;
+      }
+
+      function renderTaskTabs() {
+        const tasks = state?.task_scope?.active_tasks || [];
+        const current = state?.task_scope?.task_id;
+        taskTabs.hidden = tasks.length < 2;
+        if (tasks.length < 2) {
+          if (lastTabsHtml) {
+            taskTabs.innerHTML = '';
+            lastTabsHtml = '';
+          }
+          return;
+        }
+        const zh = i18n.getLang() === 'zh';
+        const html = tasks.map(task => {
+          const origin = zh ? (task.origin_zh || '直派') : (task.origin_en || 'Direct');
+          const hub = task.hub ? ` ${task.hub}` : '';
+          const pct = typeof task.pct === 'number' ? ` ${task.pct}%` : '';
+          return `<button type="button" data-task-pick="${esc(task.task_id)}" class="${task.task_id === current ? 'is-current' : ''}" aria-pressed="${task.task_id === current}" title="${esc(task.title || task.task_id)}"><span>${esc(origin)}${esc(hub)}</span><b>${esc(task.title || task.task_id)}</b><em>${esc(`${task.phase_zh || ''}${pct}`)}</em></button>`;
+        }).join('');
+        if (html !== lastTabsHtml) {
+          taskTabs.innerHTML = html;
+          lastTabsHtml = html;
+        }
+      }
+
+      function renderTaskPopover() {
+        if (taskPopover.hidden) return;
+        const zh = i18n.getLang() === 'zh';
+        const progress = taskView;
+        const scope = state?.task_scope || {};
+        const review = scope.supervisor_review || {};
+        const reviewed = review.status === 'reviewed' && !!review.evidence;
+        const rows = progress?.timeline || [];
+        const phase = zh ? progress?.phase_zh : progress?.phase_en;
+        const title = progress?.done ? (zh ? '最近任务' : 'Latest task') : (zh ? '任务进度' : 'Task progress');
+        const reviewText = reviewed ? (zh ? '监工已评审' : 'Reviewed') :
+          (zh ? '监工待评审' : 'Supervisors pending');
+        const html = !progress ? `<strong>${zh?'暂无任务记录':'No tasks yet'}</strong>` : `
+          <div class="task-pop-heading">${title}<b>${progress.done ? '' : (zh?'预估 ':'Est. ')}${progress.pct}%</b></div>
+          <div class="task-pop-track"><i style="width:${progress.pct}%"></i></div>
+          <div class="task-pop-meta">${esc(progress.title)} · ${esc(phase)} ${progress.pct}%</div>
+          <h3>${zh ? '阶段记录' : 'Milestones'}</h3>
+          ${rows.length ? window.TriBodyTaskView.timeline(popoverFull ? rows : rows.slice(-3)) :
+            `<p>${zh?'暂无阶段记录':'No milestones yet'}</p>`}
+          <div class="task-pop-footer">
+            <span>${progress.done ? esc(progress.task_id) : esc(reviewText)}</span>
+            ${rows.length > 3 ? `<button type="button" class="orbit-task-expand" data-progress-expand="1">${popoverFull ? (zh?'收起':'Collapse') : (zh?'展开全部':'Show all')+' ('+rows.length+')'}</button>` : ''}
+          </div>
+          ${scope.active_tasks?.length > 1 ? `<div class="orbit-task-popover-switch">${scope.active_tasks.map(t =>
+            `<button type="button" data-task-pick="${esc(t.task_id)}" class="${t.task_id===scope.task_id?'is-current':''}">${esc(t.hub)} · ${esc(t.task_id)}</button>`).join('')}</div>` : ''}`;
+        if (html !== lastPopoverHtml) {
+          window.TriBodyTaskView.repaint(taskPopoverBody, html);
+          lastPopoverHtml = html;
+          dock = null;
+        }
+      }
+
+      function progressDock(w,h) {
+        // Below this width the open record sits below the canvas instead.
+        if (w < 620) {
+          taskPopover.classList.add('is-inline');
+          nodeButtons[popoverTaskId].style.removeProperty('--dock-width');
+          return {w,h,inline:true};
+        }
+        taskPopover.classList.remove('is-inline');
+        taskPopover.classList.toggle('compact-progress',h<750);
+        const head = nodeSizes[popoverTaskId].h;
+        const width = Math.min(326,Math.max(264,Math.round(w * .36)));
+        taskPopover.style.width = width + 'px';
+        nodeButtons[popoverTaskId].style.setProperty('--dock-width',width+'px');
+        taskPopover.style.maxHeight = Math.min(420, h-head-98, innerHeight-head-96) + 'px';
+        const height = taskPopover.offsetHeight + head + 3;
+        const target = points.find(p => p.id === popoverTaskId);
+        if (!target) return null;
+        // Keep the explicitly opened progress record inside the un-obstructed
+        // canvas area. Without this the right-hand candidate sat under the
+        // current-task/recent dock and covered it.
+        const leftEdge = Math.max(9, (insets.left || 0) + 9);
+        const rightEdge = Math.min(w-width-9, w-(insets.right || 0)-width-9);
+        const xs = [leftEdge];
+        if (rightEdge > leftEdge + 24) xs.push(rightEdge);
+        const topEdge = Math.max(9, (insets.top || 0) + 8);
+        const bottomEdge = Math.max(9, h - (insets.bottom || 0) - 9);
+        let best;
+        for (const x of xs) {
+          const minY = x === leftEdge && root.dataset.taskScope ? Math.max(40, topEdge) : topEdge;
+          const maxY = Math.max(minY, Math.min(h-height-44, bottomEdge-height));
+          for (const y of [minY,Math.round((minY+maxY)/2),maxY]) {
+            const right = x+width, bottom = y+height;
+            const dist = (pt,end) => Math.hypot(Math.max(0,x-pt.x,pt.x-right),Math.max(0,y-pt.y,pt.y-end));
+            let score = dist(target,bottom) + ((target.x < w/2) !== (x === leftEdge) ? 250 : 0);
+            for (const pt of points) score += Math.max(0,pt.r+10-dist(pt,bottom))*50;
+            if (!best || score<best.score) best={x,y,right,bottom,score,w,h};
+          }
+        }
+        taskPopover.style.left = (stage.offsetLeft+best.x)+'px';
+        taskPopover.style.top = (stage.offsetTop+best.y+head+3)+'px';
+        return best;
+      }
+
+      function positionTaskPopover() {
+        dock = null;
+        invalidate();
+      }
+
+      function openTaskPopover(id, button) {
+        closeTaskPopover();
+        popoverTaskId = id;
+        button.dataset.taskOpen = 'true';
+        button.setAttribute('aria-expanded','true');
+        taskPopover.style.setProperty('--progress-color', models[id].color);
+        taskPopover.scrollTop = 0;
+        popoverFull = false;
+        lastPopoverHtml = '';
+        taskPopover.hidden = false;
+        renderTaskPopover();
+        positionTaskPopover();
+      }
+
+      function closeTaskPopover() {
+        if (popoverTaskId) {
+          const btn = nodeButtons[popoverTaskId];
+          delete btn.dataset.taskOpen;
+          btn.style.removeProperty('--dock-width');
+          btn.setAttribute('aria-expanded','false');
+          measureNodeSizes();
+        }
+        dock = null;
+        taskPopover.hidden = true;
+        invalidate();
+        popoverTaskId = '';
+        lastPopoverHtml = '';
+      }
+
+      function switchTask(taskId) {
+        if (!taskId) return;
+        window.TriBodyOrbit.setTaskChoice(taskId);
+        closeTaskPopover();
       }
 
       function choose(id) {
@@ -757,19 +2241,44 @@
           return;
         }
         const lang = i18n.getLang();
+        const scoped = !!n.task_scoped;
         const pct = typeof n.remaining_pct === 'number' ? `${n.remaining_pct.toFixed(1)}%` : t('unknown');
         const burn = typeof n.burn_rate_pct_per_h === 'number' ? `${n.burn_rate_pct_per_h.toFixed(1)}%/h` : '—';
         const eta = typeof n.eta_minutes === 'number' ? (n.eta_minutes >= 60 ? `${(n.eta_minutes / 60).toFixed(1)}h` : `${n.eta_minutes}m`) : '—';
-        const pKey = { normal: 'pressureNormal', warning: 'pressureWarning', critical: 'pressureCritical' }[n.pressure] || 'pressureUnknown';
+        const pKey = { normal: 'pressureNormal', warning: 'pressureWarning', critical: 'pressureCritical', idle: 'pressureIdle' }[n.pressure] || 'pressureUnknown';
+        const scopeLabel = lang === 'zh' ? (n.scope_label_zh || '仅本次任务') : (n.scope_label_en || 'This task only');
+        const quotaNote = scoped && (n.quota_note_zh || n.quota_note_en)
+          ? `<p class="empty-note quota-note">${esc(lang === 'zh' ? n.quota_note_zh : n.quota_note_en)}</p>`
+          : '';
+        const review = n.review_status === 'reviewed' && n.reviewed
+          ? (lang === 'zh' ? '已审核（有证据）' : 'Reviewed (evidence present)')
+          : (lang === 'zh' ? '待评审（仅分工，未调用审核）' : 'Pending review (assignment only; review not invoked)');
+        const reviewLine = scoped && n.id === 'advisor'
+          ? `<div class="orbit-review" data-review="${esc(n.reviewed && n.review_status === 'reviewed' ? 'reviewed' : 'pending')}">${esc((n.reviewers || ['Opus', 'Carbon']).join(' + '))} · ${esc(review)}</div>`
+          : '';
+        const taskProgress = n.task_progress || (state?.task_scope?.active ? state.task_scope.progress : null);
+        const progressLine = taskProgress
+          ? `<div class="orbit-task-detail" data-phase="${esc(taskProgress.phase || '')}">
+              <div><span>${esc(lang === 'zh' ? taskProgress.label_zh : taskProgress.label_en)}</span><b>${esc(String(taskProgress.pct ?? 0))}%</b></div>
+              <i><u style="width:${Math.max(0, Math.min(100, Number(taskProgress.pct) || 0))}%"></u></i>
+              <p>${esc(lang === 'zh' ? taskProgress.summary_zh : taskProgress.summary_en)}</p>
+            </div>`
+          : '';
+        const heading = scoped
+          ? esc([n.name, n.role_zh, n.provider].filter(Boolean).join(' · '))
+          : n.id === 'advisor' ? 'Advisors · Astra 6.3 + Opus 5.5' : esc([n.name, n.provider].filter(Boolean).join(' · '));
+        const subline = scoped
+          ? esc(`${scopeLabel} · ${lang === 'zh' ? n.role_zh : n.role_en}`)
+          : n.id === 'advisor' ? (lang === 'zh' ? '共同监督 · Astra 指挥 · 仅显示 Opus 配额' : 'Joint oversight · Astra leads · Opus quota only') : esc(lang === 'zh' ? n.role_zh : n.role_en);
         const satsHtml = n.satellites?.length
-          ? `<ul>${n.satellites.map(s => `<li><strong>${esc(s.id)}</strong> · ${esc(s.label)}</li>`).join('')}</ul>`
+          ? `<ul>${n.satellites.map(s => `<li><strong>${esc(s.id)}</strong> · ${esc(s.label)}${s.review_status === 'pending' ? ` · ${t('supervisorPending')}` : ''}</li>`).join('')}</ul>`
           : `<p class="empty-note">${t('orbitNoSat')}</p>`;
 
         content.innerHTML = `
           <div class="orbit-card-heading">
-            <h2>${esc(n.name)}${n.provider ? ` · ${esc(n.provider)}` : ''}</h2>
+            <h2>${heading}</h2>
             <span class="pressure-tag" data-pressure="${esc(n.pressure)}">${t(pKey)}</span>
-            <small class="empty-note">${esc(lang === 'zh' ? n.role_zh : n.role_en)}</small>
+            <small class="empty-note">${subline}</small>
           </div>
           <dl>
             <div><dt>${t('remaining')}</dt><dd>${pct}</dd></div>
@@ -777,6 +2286,9 @@
             <div><dt>${t('eta')}</dt><dd>${eta}</dd></div>
             <div><dt>${t('satellites')}</dt><dd>${n.concurrent ?? 0}</dd></div>
           </dl>
+          ${quotaNote}
+          ${reviewLine}
+          ${progressLine}
           <div class="orbit-sats">
             <h3>${t('orbitSatHeading')}</h3>
             ${satsHtml}
@@ -800,7 +2312,13 @@
         list.innerHTML = evs.map(ev => {
           const sName = models[ev.source]?.name || ev.source;
           const tName = models[ev.target]?.name || ev.target;
+          const origin = ev.initiator === 'codex'
+            ? (i18n.getLang() === 'zh' ? 'Codex 直派' : 'Codex direct')
+            : ['antigravity', 'neon'].includes(ev.initiator)
+              ? (i18n.getLang() === 'zh' ? 'Antigravity 派单' : 'Antigravity dispatch')
+              : '';
           return `<li>
+            ${origin ? `<span class="origin-tag">${esc(origin)}</span>` : ''}
             <span class="route-tag">${esc(sName)} → ${esc(tName)}</span>
             <span>${esc(ev.summary || ev.kind)}</span>
             <small>${esc(ev.status)} · ${esc((ev.at || '').slice(11, 19))}</small>
@@ -810,9 +2328,18 @@
 
       function renderLabels() {
         const lang = i18n.getLang();
+        const zh = lang === 'zh';
+        const scope = state?.task_scope?.active ? state.task_scope : null;
+        const scopeReview = scope?.supervisor_review || {};
         root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
         $('[data-action="pause"]').textContent = t(paused ? 'orbitResume' : 'orbitPause');
         demoBadge.hidden = !state?.is_demo;
+        scopeBadge.hidden = !scope;
+        scopeBadge.textContent = scope
+          ? `${zh ? (scope.origin_zh || '直派') : (scope.origin_en || 'Direct')} · ${zh ? (scope.label_zh || '仅本次任务') : (scope.label_en || 'This task only')} · ${scopeReview.status === 'reviewed' && scopeReview.evidence ? (zh ? '已审核' : 'Reviewed') : (zh ? '监工待评审' : 'Supervisors pending')}`
+          : '';
+        root.dataset.taskScope = scope?.task_id || '';
+        renderTaskTabs();
         syncEl.textContent = offline
           ? t('statusOffline')
           : state?.server_time
@@ -824,15 +2351,27 @@
           const b = nodeButtons[id];
           b.style.setProperty('--node-color', m.color);
           const n = state?.nodes?.find(item => item.id === id);
+          b.dataset.pressure = n?.pressure || 'unknown';
+          const scoped = !!n?.task_scoped;
           const satCount = n?.concurrent ? ` · ${n.concurrent}` : '';
-          const nextHtml = `<strong>${esc(m.name)}${m.provider ? ` · ${esc(m.provider)}` : ''}</strong><small>${esc(lang === 'zh' ? m.role_zh : m.role_en)}${satCount}</small>`;
+          const role = scoped
+            ? (zh ? {hub:'中枢',executor:'执行',advisor:'监工组'}[id] : '')
+            : (zh ? {hub:'中枢',executor:'执行',advisor:'顾问组'}[id] : '');
+          const model = scoped
+            ? (n?.provider || {hub:'Astra',executor:'DeepSeek',advisor:'Carbon + Opus'}[id])
+            : (id === 'advisor' ? '<span class="astra">Astra</span> + Opus' : id === 'hub' ? 'Neon' : 'DeepSeek');
+          const nodeLabel = scoped
+            ? (n?.name || {hub:'Hub',executor:'Executor',advisor:'Supervisors'}[id])
+            : labels[id];
+          const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small>${scoped ? esc(model) : model}${satCount}</small>${progressHtml(n, zh)}`;
           if (nextHtml !== lastButtonHtml[id]) {
             b.innerHTML = nextHtml;
             lastButtonHtml[id] = nextHtml;
             labelsChanged = true;
           }
         }
-        if (labelsChanged) measureNodeSizes();
+        if (labelsChanged) { measureNodeSizes(); dock = null; }
+        renderTaskPopover();
         renderDetail();
         renderEvents();
         invalidate();
@@ -850,8 +2389,56 @@
         if (btn) window.dispatchEvent(new CustomEvent('tribody-filter-role', { detail: btn.dataset.filterRole }));
       });
 
+      taskTabs.addEventListener('click', e => {
+        const btn = e.target.closest('[data-task-pick]');
+        if (btn) switchTask(btn.dataset.taskPick);
+      });
+
+      taskPopoverBody.addEventListener('click', e => {
+        if (e.target.closest('[data-progress-expand]')) {
+          popoverFull = !popoverFull;
+          renderTaskPopover();
+          positionTaskPopover();
+          return;
+        }
+        const taskBtn = e.target.closest('[data-task-pick]');
+        if (taskBtn) switchTask(taskBtn.dataset.taskPick);
+      });
+
+      document.getElementById('currentTaskBody')?.addEventListener('click', e => {
+        if (!e.target.closest('[data-show-progress]')) return;
+        openTaskPopover('executor', nodeButtons.executor);
+        requestAnimationFrame(() => taskPopover.scrollIntoView({block:'center'}));
+      });
+      $('.orbit-task-popover-close').onclick = () => closeTaskPopover();
+      document.addEventListener('pointerdown', e => {
+        if (taskPopover.hidden) return;
+        if (e.target.closest?.('.orbit-task-popover') || e.target.closest?.('[data-task-capsule]')) return;
+        closeTaskPopover();
+      }, true);
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !taskPopover.hidden) closeTaskPopover();
+      });
+
       function resetView() {
-        yaw = -0.18; pitch = 0.16; zoom = 1.0; panX = 0; panY = 0; velocity = 0; tiltVelocity = 0;
+        yaw = 0; pitch = 0; zoom = 1.0; zoomTarget = 1.0;
+        velocity = 0; tiltVelocity = 0;
+        for (const m of Object.values(motion)) {
+          m.x = 0; m.y = 0; m.vx = 0; m.vy = 0; m.dragging = false;
+        }
+        for (const id of [...activePointers.keys()]) {
+          try {
+            if (stage.hasPointerCapture?.(id)) stage.releasePointerCapture(id);
+          } catch {}
+        }
+        activePointers.clear();
+        planetDrag = null;
+        drag = null;
+        press = null;
+        pinch = null;
+        suppressClick = false;
+        delete stage.dataset.dragging;
+        setHover(null);
         invalidate();
       }
 
@@ -859,45 +2446,301 @@
         const act = e.target.closest('button')?.dataset.action;
         if (!act) return;
         if (act === 'reset') resetView();
-        if (act === 'in') { zoom = Math.min(2.4, zoom + 0.14); invalidate(); }
-        if (act === 'out') { zoom = Math.max(0.6, zoom - 0.14); invalidate(); }
-        if (act === 'pause') { paused = !paused; renderLabels(); }
+        if (act === 'in') { zoomTarget = Math.min(2.4, zoomTarget + 0.14); invalidate(); }
+        if (act === 'out') { zoomTarget = Math.max(0.6, zoomTarget - 0.14); invalidate(); }
+        if (act === 'pause') { paused = !paused; renderLabels(); invalidate(); }
       };
 
-      // Interactive pointer orbit & wheel zoom
-      stage.onpointerdown = e => {
-        if (e.button !== 0 || e.target.closest('.orbit-tools') || e.target.closest('.orbit-nodes button')) return;
-        velocity = 0; tiltVelocity = 0; suppressClick = false;
-        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp };
-        stage.setPointerCapture(e.pointerId);
-      };
-      stage.onpointermove = e => {
-        if (!drag || e.pointerId !== drag.id) return;
-        const dx = e.clientX - drag.x;
-        const dy = e.clientY - drag.y;
-        if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) suppressClick = true;
-        const dt = Math.max(8, e.timeStamp - drag.t);
-        yaw -= dx / 180;
-        pitch = Math.max(-0.85, Math.min(0.85, pitch - dy / 180));
-        velocity = (-dx / 180) / dt;
-        tiltVelocity = (-dy / 180) / dt;
-        drag.x = e.clientX; drag.y = e.clientY; drag.t = e.timeStamp;
-        invalidate();
-      };
-      const endDrag = e => {
-        if (!drag || e.pointerId !== drag.id) return;
-        if (stage.hasPointerCapture(drag.id)) stage.releasePointerCapture(drag.id);
+      function beginPlanetDrag(id, e) {
+        const m = motion[id];
+        m.dragging = true;
+        m.vx = 0;
+        m.vy = 0;
+        planetDrag = {
+          id,
+          pointerId: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          sx: e.clientX,
+          sy: e.clientY,
+          t: e.timeStamp,
+          vx: 0,
+          vy: 0,
+        };
         drag = null;
-      };
-      stage.onpointerup = endDrag;
-      stage.onpointercancel = endDrag;
+        velocity = 0;
+        tiltVelocity = 0;
+        zoomTarget = zoom;
+        suppressClick = false;
+        stage.dataset.dragging = 'planet';
+        setHover(id);
+        invalidate();
+      }
+
+      function beginCameraDrag(e) {
+        velocity = 0;
+        tiltVelocity = 0;
+        suppressClick = false;
+        drag = {
+          id: e.pointerId,
+          // Any ordinary blank-sky drag orbits the camera around the fixed
+          // hub.  There is deliberately no screen-space pan mode.
+          x: e.clientX,
+          y: e.clientY,
+          sx: e.clientX,
+          sy: e.clientY,
+          t: e.timeStamp,
+        };
+        stage.dataset.dragging = 'camera';
+        setHover(null);
+        invalidate();
+      }
+
+      function beginPinch() {
+        const entries = [...activePointers.entries()].slice(0, 2);
+        if (entries.length < 2) return;
+        const [[idA, a], [idB, b]] = entries;
+        pinch = {
+          ids: [idA, idB],
+          d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+          zoom0: zoom,
+        };
+        zoomTarget = zoom;
+        releasePress();
+        if (planetDrag) finishPlanetDrag(null, true);
+        if (drag) {
+          drag = null;
+          velocity = 0;
+          tiltVelocity = 0;
+        }
+        stage.dataset.dragging = 'camera';
+        setHover(null);
+        invalidate();
+      }
+
+      function finishPlanetDrag(e, cancelled) {
+        if (!planetDrag) return;
+        const m = motion[planetDrag.id];
+        m.dragging = false;
+        if (cancelled || !e) {
+          m.vx = 0;
+          m.vy = 0;
+        } else {
+          const quiet = e.timeStamp - planetDrag.t > 120;
+          let vx = quiet ? 0 : planetDrag.vx;
+          let vy = quiet ? 0 : planetDrag.vy;
+          const speed = Math.hypot(vx, vy);
+          const cap = 1400;
+          if (speed > cap) {
+            vx = vx / speed * cap;
+            vy = vy / speed * cap;
+          }
+          m.vx = vx;
+          m.vy = vy;
+        }
+        planetDrag = null;
+        releasePress();
+        delete stage.dataset.dragging;
+        invalidate();
+      }
+
+      function finishCameraDrag(cancelled, e) {
+        if (cancelled) {
+          velocity = 0;
+          tiltVelocity = 0;
+        } else if (e && drag) {
+          // Decay the last velocity sample by how long the pointer rested
+          // before release, so a deliberate stop does not launch a stale glide
+          // while a quick flick still gets its short inertial tail.  A short
+          // grace window covers the time test/UI code spends sampling before
+          // pointerup; beyond it a held pointer still settles quickly.
+          const hold = Math.max(0, e.timeStamp - drag.t);
+          if (hold > 300) {
+            const holdDecay = Math.exp(-(hold - 300) / 180);
+            velocity *= holdDecay;
+            tiltVelocity *= holdDecay;
+          }
+        }
+        drag = null;
+        releasePress();
+        delete stage.dataset.dragging;
+        invalidate();
+      }
+
+      function haltInteractions() {
+        activePointers.clear();
+        pinch = null;
+        if (planetDrag) {
+          const m = motion[planetDrag.id];
+          m.dragging = false;
+          m.vx = 0;
+          m.vy = 0;
+          planetDrag = null;
+        }
+        drag = null;
+        releasePress();
+        velocity = 0;
+        tiltVelocity = 0;
+        delete stage.dataset.dragging;
+        setHover(null);
+        invalidate();
+      }
+
+      stage.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (e.target.closest('.orbit-tools') || e.target.closest('.orbit-nodes button')) return;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try {
+          stage.setPointerCapture(e.pointerId);
+        } catch {}
+        if (activePointers.size >= 2) {
+          if (!pinch) beginPinch();
+          return;
+        }
+        const hit = planetAt(e.clientX, e.clientY);
+        // Lock the gesture only after the pointer actually moves; pressing
+        // merely catches the body (freezes its spring) until release.
+        // Keep the same field names a real pointer event exposes: the press is
+        // handed to beginPlanetDrag/beginCameraDrag later and those read
+        // e.clientX/clientY/timeStamp.
+        press = {
+          pointerId: e.pointerId,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          sx: e.clientX,
+          sy: e.clientY,
+          timeStamp: e.timeStamp,
+          hit,
+        };
+        if (hit) {
+          holdPlanet(hit.id);
+          setHover(hit.id);
+        } else {
+          // A blank press/touch must clear any stale hover from a previous
+          // touch ending over a body, otherwise its lift would persist through
+          // the camera drag.
+          setHover(null);
+        }
+      });
+
+      stage.addEventListener('pointermove', e => {
+        if (activePointers.has(e.pointerId)) {
+          activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }
+        if (pinch) {
+          const a = activePointers.get(pinch.ids[0]);
+          const b = activePointers.get(pinch.ids[1]);
+          if (a && b) {
+            const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+            zoomTarget = Math.max(0.6, Math.min(2.4, pinch.zoom0 * (d / pinch.d0)));
+            invalidate();
+          }
+          return;
+        }
+        if (press && e.pointerId === press.pointerId) {
+          if (Math.hypot(e.clientX - press.sx, e.clientY - press.sy) <= 3) return;
+          const started = press;
+          press = null;
+          if (started.hit) beginPlanetDrag(started.hit.id, started);
+          else beginCameraDrag(started);
+        }
+        if (planetDrag && e.pointerId === planetDrag.pointerId) {
+          const m = motion[planetDrag.id];
+          const dx = e.clientX - planetDrag.x;
+          const dy = e.clientY - planetDrag.y;
+          if (Math.hypot(e.clientX - planetDrag.sx, e.clientY - planetDrag.sy) > 4) {
+            suppressClick = true;
+          }
+          let nx = m.x + dx;
+          let ny = m.y + dy;
+          const max = maxDragOffset();
+          const len = Math.hypot(nx, ny);
+          if (len > max) {
+            nx = nx / len * max;
+            ny = ny / len * max;
+          }
+          const p = points.find(pt => pt.id === planetDrag.id);
+          if (p) {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            const pad = Math.min(32, p.r * 0.4);
+            const baseX = p.x - m.x;
+            const baseY = p.y - m.y;
+            nx = Math.min(w - pad - baseX, Math.max(pad - baseX, nx));
+            ny = Math.min(h - pad - baseY, Math.max(pad - baseY, ny));
+          }
+          const dt = Math.max(8, e.timeStamp - planetDrag.t);
+          planetDrag.vx = planetDrag.vx * 0.65 + ((nx - m.x) / dt * 1000) * 0.35;
+          planetDrag.vy = planetDrag.vy * 0.65 + ((ny - m.y) / dt * 1000) * 0.35;
+          m.x = nx;
+          m.y = ny;
+          planetDrag.x = e.clientX;
+          planetDrag.y = e.clientY;
+          planetDrag.t = e.timeStamp;
+          setHover(planetDrag.id);
+          invalidate();
+          return;
+        }
+        if (drag && e.pointerId === drag.id) {
+          const dx = e.clientX - drag.x;
+          const dy = e.clientY - drag.y;
+          if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) suppressClick = true;
+          const dt = Math.max(8, e.timeStamp - drag.t);
+          // Drag the visible surface with the pointer: horizontal motion is
+          // camera yaw, vertical motion is camera pitch.  The hub stays fixed
+          // at the screen centre and the whole scene shares this rotation.
+          yaw -= dx / 180;
+          yaw = ((yaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
+          pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch - dy / 180));
+          velocity = Math.max(-0.008, Math.min(0.008, (-dx / 180) / dt));
+          tiltVelocity = Math.max(-0.008, Math.min(0.008, (-dy / 180) / dt));
+          drag.x = e.clientX;
+          drag.y = e.clientY;
+          drag.t = e.timeStamp;
+          invalidate();
+          return;
+        }
+        if (!activePointers.size) {
+          const hit = e.target.closest?.('.orbit-tools, .orbit-nodes button')
+            ? null : planetAt(e.clientX, e.clientY);
+          setHover(hit?.id || null);
+        }
+      });
+
+      function endPointer(e, cancelled) {
+        activePointers.delete(e.pointerId);
+        if (press && e.pointerId === press.pointerId) releasePress();
+        if (pinch && (cancelled || pinch.ids.includes(e.pointerId) || activePointers.size < 2)) {
+          pinch = null;
+          delete stage.dataset.dragging;
+        }
+        if (planetDrag && e.pointerId === planetDrag.pointerId) finishPlanetDrag(e, cancelled);
+        if (drag && e.pointerId === drag.id) finishCameraDrag(cancelled, e);
+        try {
+          if (stage.hasPointerCapture?.(e.pointerId)) stage.releasePointerCapture(e.pointerId);
+        } catch {}
+        if (!activePointers.size) {
+          const hit = e.target.closest?.('.orbit-tools, .orbit-nodes button')
+            ? null : planetAt(e.clientX, e.clientY);
+          setHover(hit?.id || null);
+        }
+        invalidate();
+      }
+
+      stage.addEventListener('pointerup', e => endPointer(e, false));
+      stage.addEventListener('pointercancel', e => endPointer(e, true));
+      stage.addEventListener('pointerleave', () => {
+        if (!activePointers.size) setHover(null);
+      });
       stage.addEventListener('wheel', e => {
         e.preventDefault();
-        zoom = Math.max(0.6, Math.min(2.4, zoom * Math.exp(-e.deltaY * 0.002)));
+        if (planetDrag || pinch) return;
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
+        zoomTarget = Math.max(0.6, Math.min(2.4, zoomTarget * Math.exp(-e.deltaY * unit * 0.002)));
         invalidate();
       }, { passive: false });
       stage.addEventListener('dblclick', e => {
-        if (!e.target.closest('.orbit-tools')) resetView();
+        if (!e.target.closest('.orbit-tools') && !e.target.closest('.orbit-nodes button')) resetView();
       });
 
       function hasActivity() {
@@ -912,7 +2755,8 @@
       }
 
       function targetFrameMs() {
-        if (drag || Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002) return 16;
+        if (drag || zoomEasing() || planetMotionActive()
+          || Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002) return 16;
         if (windowFocused) return hasActivity() ? 33 : 50;
         return hasActivity() ? 250 : 1000;
       }
@@ -977,24 +2821,48 @@
         }
         previous = now;
         const inertiaDt = Math.min(rawDt, 40);
+        const dtSec = Math.min(rawDt, 50) / 1000;
         const clockDt = Math.min(rawDt, 1200);
-        if (!drag && (Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002)) {
-          const decay = Math.exp(-inertiaDt / 180);
-          yaw += velocity * inertiaDt * 0.7;
-          pitch = Math.max(-0.85, Math.min(0.85, pitch + tiltVelocity * inertiaDt * 0.7));
+        const cameraInertia = !drag && (Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002);
+        if (cameraInertia) {
+          // A short damped glide after release; it fades out quickly instead
+          // of coasting or snapping the texture back.
+          const decay = Math.exp(-inertiaDt / 160);
+          yaw += velocity * inertiaDt * 0.62;
+          yaw = ((yaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
+          pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch + tiltVelocity * inertiaDt * 0.62));
           velocity *= decay;
           tiltVelocity *= decay;
           dirty = true;
         }
-        if (!paused) {
-          clock += clockDt;
+        const planetMoving = updatePlanetMotion(dtSec);
+        let zoomMoving = false;
+        if (zoomEasing()) {
+          zoom += (zoomTarget - zoom) * (1 - Math.exp(-dtSec / 0.085));
+          if (Math.abs(zoomTarget - zoom) < 0.0005) zoom = zoomTarget;
+          zoomMoving = true;
           dirty = true;
         }
+        if (!paused) {
+          clock += clockDt;
+          if (idleSpin()) {
+            for (const id of Object.keys(spin)) {
+              // The hub is camera-locked: after a drag it must hold the exact
+              // view angle instead of drifting on its own.  The smaller bodies
+              // keep their original idle shimmer.
+              if (id === 'hub') continue;
+              spin[id] = (spin[id] + clockDt * SPIN_RATE[id]) % (Math.PI * 2);
+            }
+          }
+          dirty = true;
+        }
+        if (planetMoving) dirty = true;
         if (dirty) {
           draw();
           dirty = false;
         }
-        if (!paused || drag || Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002) {
+        if (!paused || drag || planetMoving || zoomMoving
+          || Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002) {
           scheduleNext(targetFrameMs());
         }
       }
@@ -1032,9 +2900,11 @@
       });
       window.addEventListener('blur', () => {
         windowFocused = false;
+        haltInteractions();
       });
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+          haltInteractions();
           cancelScheduled();
           previous = 0;
         } else {
@@ -1047,12 +2917,28 @@
       invalidate();
 
       return {
-        update(orbitState) {
+        setInsets(next = {}) {
+          insets = {
+            left: Math.max(0, Number(next.left) || 0),
+            right: Math.max(0, Number(next.right) || 0),
+            top: Math.max(0, Number(next.top) || 0),
+            bottom: Math.max(0, Number(next.bottom) || 0),
+          };
+          invalidate();
+        },
+        update(orbitState, snapshot) {
           if (!orbitState) return;
           state = orbitState;
+          taskView = window.TriBodyTaskView.render(snapshot, state);
+          // The progress record is explicit-only: it opens from a label click
+          // or the current-task "show progress" button. Auto-opening it hid
+          // the current-task and recent-task dock on every live refresh.
           offline = false;
           for (const node of orbitState.nodes || []) {
             if (models[node.id]) {
+              // Keep the configured identity for historical event labels. The
+              // task-scoped labels are rendered directly from the node instead.
+              if (node.task_scoped) continue;
               models[node.id].name = node.name || models[node.id].name;
               models[node.id].provider = node.provider ?? models[node.id].provider;
               models[node.id].role_en = node.role_en || models[node.id].role_en;

@@ -100,6 +100,25 @@ def _build_argv(cmd: str) -> list[str]:
     return argv
 
 
+def command_allowed(command: str, allowed_prefixes: tuple[str, ...]) -> bool:
+    """Match a receipt command on a whole-token boundary.
+
+    ``startswith`` alone lets ``python -m unittestevil`` inherit the
+    ``python -m unittest`` allowance, so require the next character to be
+    whitespace (or the command to be an exact match).
+    """
+    normalized = " ".join(str(command or "").split()).lower()
+    for prefix in allowed_prefixes:
+        entry = " ".join(str(prefix or "").split()).lower()
+        if not entry:
+            continue
+        if normalized == entry:
+            return True
+        if normalized.startswith(entry) and normalized[len(entry):len(entry) + 1] in (" ", "\t"):
+            return True
+    return False
+
+
 def verify_receipt(
     receipt_path: Path,
     allowed_prefixes: tuple[str, ...] = DEFAULT_ALLOWED_PREFIXES,
@@ -113,7 +132,7 @@ def verify_receipt(
     results: list[dict[str, Any]] = []
     all_passed = hash_matches_before
     for cmd in receipt.get("commands", []):
-        if not any(cmd.strip().startswith(prefix) for prefix in allowed_prefixes):
+        if not command_allowed(cmd, allowed_prefixes):
             results.append({"command": cmd, "ok": False, "error": "command not in verification allowlist"})
             all_passed = False
             continue
