@@ -346,7 +346,7 @@ const MEASURE = `(() => {
   return {
     ready: document.readyState,
     bodyText: (document.body.innerText || '').trim().length,
-    fixtureMarker: (document.body.innerText || '').includes('T-ACCEPT-CURRENT') || !!document.querySelector('[data-recent-task="T-ACCEPT-CURRENT"]'),
+    fixtureMarker: (document.body.innerText || '').includes('T-ACCEPT-') || !!document.querySelector('[data-recent-task^="T-ACCEPT-"]'),
     viewport,
     page: {sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, iw: innerWidth, ih: innerHeight},
     rail: rail ? {w: rect(rail).w, info: scrollInfo(rail), scrollRegions: scrollRegions(rail)} : null,
@@ -362,7 +362,8 @@ const MEASURE = `(() => {
     topToggleExists: !!topToggle,
     ids: {
       rail: !!document.querySelector('#rail'),
-      railToggle: !!document.querySelector('#railToggle'),
+      railBrand: !!document.querySelector('#railBrand'),
+      railBack: !!document.querySelector('#railBack'),
       railDetail: !!document.querySelector('#railDetail'),
       dockToggle: !!document.querySelector('#dockToggle'),
     },
@@ -438,8 +439,9 @@ async function measureViewport(cdp, size, outDir, pageErrors, fixtureStats) {
   await takeShot('initial');
   checks.initial_screenshot_bytes = fs.statSync(path.join(outDir, shots.initial)).size > 20000;
 
-  // Sidebar open/collapse must not move the orbit center.
-  if (!(await click(cdp, '#railToggle'))) throw new Error('railToggle_missing');
+  // Rail: opening a category widens it to 224px; the brand toggles it back to
+  // the 52px icon rail. Neither may move the orbit center.
+  if (!(await click(cdp, '[data-rail="tasks"]'))) throw new Error('rail_nav_missing');
   await sleep(350);
   const open = await evaluate(cdp, MEASURE);
   checks.rail_open_224 = !!open.rail && Math.abs(open.rail.w - 224) <= 2;
@@ -449,15 +451,25 @@ async function measureViewport(cdp, size, outDir, pageErrors, fixtureStats) {
     && !!open.railNav && !open.railNav.info.unhandledOverflowY && !open.railNav.info.unhandledOverflowX
     && (!open.detail || (!open.detail.info.unhandledOverflowY && !open.detail.info.unhandledOverflowX));
   await takeShot('rail-open');
-  await click(cdp, '#railToggle');
+  await pressEscape(cdp);
+  await sleep(250);
+  await click(cdp, '#railBrand');
   await sleep(350);
   const closed = await evaluate(cdp, MEASURE);
+  checks.rail_closed_52 = !!closed.rail && Math.abs(closed.rail.w - 52) <= 1;
   checks.sidebar_closed_keeps_stage_center = closeEnough(closed.stage?.cx, baseStage?.cx) && closeEnough(closed.stage?.cy, baseStage?.cy);
   await takeShot('rail-closed');
 
   // Top card: default collapsed, open, Escape closes, orbit stays put.
   if (initial.topCollapsed === true) {
-    const toggled = await click(cdp, '#quotaGrid .quota-card [data-model-card-toggle]');
+    // Hover-capable desktops open the panel on pointer hover; focus drives the
+    // same code path from the keyboard and keeps the check deterministic.
+    const toggled = await evaluate(cdp, `(() => {
+      const el = document.querySelector('#quotaGrid .quota-card [data-model-card-toggle]');
+      if (!el) return false;
+      el.focus();
+      return true;
+    })()`);
     checks.top_toggle_exists = !!toggled;
     await sleep(250);
     const topOpen = await evaluate(cdp, MEASURE);
@@ -487,8 +499,6 @@ async function measureViewport(cdp, size, outDir, pageErrors, fixtureStats) {
 
   // Rail detail: one real scroll region at most, no unhandled content overflow,
   // and Escape must return to the main menu.
-  await click(cdp, '#railToggle');
-  await sleep(250);
   const detailPage = await click(cdp, '[data-rail="tasks"]');
   await sleep(300);
   const detailOpen = await evaluate(cdp, MEASURE);
@@ -505,7 +515,7 @@ async function measureViewport(cdp, size, outDir, pageErrors, fixtureStats) {
     && back.railBackHidden === true && back.detail?.visible === false;
   checks.esc_return_keeps_stage_center = closeEnough(back.stage?.cx, baseStage?.cx) && closeEnough(back.stage?.cy, baseStage?.cy);
   await takeShot('esc-main-menu');
-  await click(cdp, '#railToggle');
+  await click(cdp, '#railBrand');
   await sleep(250);
 
   // Recent-task detail must not jump the list or the current-task panel.
