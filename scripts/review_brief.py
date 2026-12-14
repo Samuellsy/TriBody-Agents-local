@@ -47,6 +47,11 @@ def render(task_id, snapshot):
                      f"缓存读 {_number(row.get('cached'))} 输出 {_number(row.get('output'))} "
                      f"调用 {_number(row.get('calls'))}")
     issues = []
+    browser = evidence.get("browser")
+    if isinstance(browser, dict):
+        lines.append(f"浏览器 · {_number(browser.get('viewports'))} 个视口 ｜ 通过 {_number(browser.get('passed'))} "
+                     f"失败 {_number(browser.get('failed'))} 跳过 {_number(browser.get('skipped'))}")
+        issues.extend(v for v in browser.get("warnings") or [] if isinstance(v, str))
     if check.get("reason"):
         issues.append(check["reason"])
     for item in evidence.get("checks") or []:

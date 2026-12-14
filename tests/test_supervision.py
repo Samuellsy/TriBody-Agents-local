@@ -38,6 +38,7 @@ from tribody.usage import (
     _run_windows,
     bind_run_session,
     codex_turn_usage,
+    detect_run_session,
     encode_workspace,
     load_bindings,
     refresh_usage,
@@ -464,6 +465,132 @@ class UsageTests(SupervisionTestBase):
         }])
         self.assertTrue(open_windows[0]["open"])
         self.assertIsNone(open_windows[0]["end"])
+
+    def test_run_windows_sorts_reversed_dispatches_and_uses_run_receipts(self) -> None:
+        task = {
+            "task_id": "T-REVERSED",
+            "status": "done",
+            "updated_at": "2026-01-01T00:40:00Z",
+            "events": [
+                {"kind": "executor_end", "at": "2026-01-01T00:09:00Z"},
+                {"kind": "review", "at": "2026-01-01T00:15:00Z"},
+                {"kind": "review", "at": "2026-01-01T00:35:00Z"},
+            ],
+        }
+        # Store.get_dispatches() returns newest first; receipts carry the same
+        # run id as their dispatch and define the authoritative end.
+        dispatches = [
+            {"task_id": "T-REVERSED", "kind": "receipt", "at": "2026-01-01T00:30:00Z",
+             "summary": "[RUN-TWO] Executor finished"},
+            {"task_id": "T-REVERSED", "kind": "dispatch", "at": "2026-01-01T00:20:00Z",
+             "summary": "[RUN-TWO] second"},
+            {"task_id": "T-REVERSED", "kind": "receipt", "at": "2026-01-01T00:10:00Z",
+             "summary": "[RUN-ONE] Executor finished"},
+            {"task_id": "T-REVERSED", "kind": "dispatch", "at": "2026-01-01T00:00:00Z",
+             "summary": "[RUN-ONE] first"},
+        ]
+        windows = _run_windows(task, dispatches)
+        self.assertEqual([row["run_id"] for row in windows], ["RUN-ONE", "RUN-TWO"])
+        self.assertEqual([row["start"] for row in windows],
+                         ["2026-01-01T00:00:00Z", "2026-01-01T00:20:00Z"])
+        self.assertEqual([row["end"] for row in windows],
+                         ["2026-01-01T00:10:00Z", "2026-01-01T00:30:00Z"])
+        self.assertFalse(any(row["open"] for row in windows))
+
+    def test_detect_run_session_excludes_sessions_created_after_window(self) -> None:
+        now_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+        start_ms = now_ms - 20_000
+        end_ms = now_ms - 10_000
+        start = dt.datetime.fromtimestamp(start_ms / 1000, dt.timezone.utc).isoformat(
+            timespec="seconds").replace("+00:00", "Z")
+        end = dt.datetime.fromtimestamp(end_ms / 1000, dt.timezone.utc).isoformat(
+            timespec="seconds").replace("+00:00", "Z")
+        with patch.dict(os.environ, {"DSH_HOME": str(self.data_dir / "dshhome")}):
+            selected = self._fake_dsh_session(
+                self.workspace, start_ms + 500,
+                [{"time": start_ms + 1000, "input": 10, "cached": 100, "output": 5}],
+            )
+            for created in (now_ms - 4000, now_ms - 2000, now_ms):
+                self._fake_dsh_session(
+                    self.workspace, created,
+                    [{"time": created + 100, "input": 1, "cached": 1, "output": 1}],
+                )
+            binding = detect_run_session(
+                "T-FUTURE", "RUN-FUTURE", self.workspace, {}, start, end,
+            )
+        self.assertEqual(binding.get("quality"), "measured")
+        self.assertEqual(binding.get("session_id"), selected.parent.name)
+
+    def test_detect_run_session_keeps_overlapping_sessions_ambiguous(self) -> None:
+        now_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+        start_ms = now_ms - 20_000
+        end_ms = now_ms - 10_000
+        start = dt.datetime.fromtimestamp(start_ms / 1000, dt.timezone.utc).isoformat(
+            timespec="seconds").replace("+00:00", "Z")
+        end = dt.datetime.fromtimestamp(end_ms / 1000, dt.timezone.utc).isoformat(
+            timespec="seconds").replace("+00:00", "Z")
+        with patch.dict(os.environ, {"DSH_HOME": str(self.data_dir / "dshhome")}):
+            for created in (start_ms + 500, start_ms + 1500):
+                self._fake_dsh_session(
+                    self.workspace, created,
+                    [{"time": created + 100, "input": 1, "cached": 1, "output": 1}],
+                )
+            binding = detect_run_session(
+                "T-OVERLAP", "RUN-OVERLAP", self.workspace, {}, start, end,
+            )
+        self.assertEqual(binding.get("quality"), "ambiguous")
+        self.assertEqual(binding.get("reason"), "multiple_candidate_sessions")
+        self.assertEqual(binding.get("candidate_count"), 2)
+        self.assertNotIn("path_rel", binding)
+
+    def test_backfill_reversed_dispatches_binds_each_round_once(self) -> None:
+        now_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+        runs = [("RUN-A", -60_000, -50_000), ("RUN-B", -40_000, -30_000), ("RUN-C", -20_000, -10_000)]
+
+        def iso(value: int) -> str:
+            return dt.datetime.fromtimestamp(value / 1000, dt.timezone.utc).isoformat(
+                timespec="seconds").replace("+00:00", "Z")
+
+        with patch.dict(os.environ, {"DSH_HOME": str(self.data_dir / "dshhome")}):
+            task = self.store.create_task(
+                "multi round backfill", owner="executor", workspace=str(self.workspace),
+            )
+            for _run_id, offset_start, _offset_end in runs:
+                start_ms = now_ms + offset_start
+                self._fake_dsh_session(
+                    self.workspace, start_ms + 500,
+                    [{"time": start_ms + 1000, "input": 10, "cached": 100, "output": 5}],
+                )
+            # Append-only dispatches file: chronological on disk, newest first
+            # through Store.get_dispatches().
+            rows = []
+            for run_id, offset_start, offset_end in runs:
+                rows.append({"task_id": task["task_id"], "kind": "dispatch",
+                             "at": iso(now_ms + offset_start), "summary": f"[{run_id}] start"})
+                rows.append({"task_id": task["task_id"], "kind": "receipt",
+                             "at": iso(now_ms + offset_end), "summary": f"[{run_id}] Executor finished"})
+            (self.data_dir / "dispatches.jsonl").write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8",
+            )
+            first = refresh_usage(self.store, task_ids=[task["task_id"]], backfill=True)
+            second = refresh_usage(self.store, task_ids=[task["task_id"]], backfill=True)
+
+        self.assertEqual(first["backfilled"], 3)
+        self.assertEqual(first["dsh_ingested"], 3)
+        self.assertEqual(second["backfilled"], 0)
+        self.assertEqual(second["dsh_ingested"], 0)
+        bindings = load_bindings(self.data_dir)[task["task_id"]]
+        self.assertEqual(len(bindings), 3)
+        self.assertEqual({row["run_id"] for row in bindings}, {"RUN-A", "RUN-B", "RUN-C"})
+        self.assertEqual(len({row["path_rel"] for row in bindings}), 3)
+        events = [
+            json.loads(line) for line in (self.data_dir / "cost-events.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        usage = task_usage(task, events, {}, {})
+        self.assertEqual(usage["dsh"]["calls"], 3)
+        self.assertEqual(usage["dsh"]["input"], 30)
+        self.assertEqual(usage["dsh"]["cached"], 300)
+        self.assertEqual(usage["dsh"]["output"], 15)
 
     def test_backfill_does_not_lock_partial_open_window(self) -> None:
         task = self.store.create_task(

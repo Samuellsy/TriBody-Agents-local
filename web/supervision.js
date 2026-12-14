@@ -17,6 +17,7 @@ window.TriBodyBrief = (() => {
     general:local('未细分','General'), batch:local('批量处理','Batch')
   })[key] || key;
   const warning = key => ({
+    edge_cleanup_timeout:local('Edge 清理超时，请核对残留进程','Edge cleanup timed out'),
     usage_missing:local('尚无可归属的用量','Usage not attributed'),
     verification_not_run:local('尚无程序验收结果','No check results yet'),
     no_verification_configured:local('未配置检查','No checks configured'),
@@ -29,7 +30,13 @@ window.TriBodyBrief = (() => {
     const verified = task.supervisor_review?.status === 'reviewed' && task.supervisor_review?.evidence;
     const issues = [...values(c.failures), ...values(c.unverified), ...values(row?.warnings)];
     const evidence = [...values(c.evidence?.artifacts), ...values(c.evidence)];
+    const browser = c.evidence?.browser;
+    if (browser) {
+      issues.push(...values(browser.warnings));
+      evidence.push(local('浏览器检查','Browser checks')+' · '+number(browser.viewports)+local(' 个视口',' viewports')+' · '+number(browser.screenshots)+local(' 张截图',' screenshots'));
+    }
     for (const check of c.evidence?.checks || []) {
+      if (browser && check.status === 'passed' && check.ok !== false) continue;
       const description = [check.id, check.summary || check.reason || status(check.status)].filter(Boolean).join(' · ');
       if (check.ok === false || check.status === 'failed') issues.push(description);
       else evidence.push(description);
@@ -40,6 +47,7 @@ window.TriBodyBrief = (() => {
       `${local('通过','Passed')} ${number(c.passed)} · ${local('失败','Failed')} ${number(c.failed)} · ${local('跳过','Skipped')} ${number(c.skipped)}`,
       `${local('自主修复','Self-repairs')} ${number(row?.repairs)} · ${local('退回','Returns')} ${number(task.rework_count)} · ${verified ? local('有监工评审记录','Review recorded') : local('无监工评审记录','No review recorded')}`
     ];
+    if (browser) lines[1] += local(' ｜ 浏览器通过 ',' | Browser passed ')+number(browser.passed)+local('，失败 ', ', failed ')+number(browser.failed)+local('，跳过 ', ', skipped ')+number(browser.skipped);
     if (!c.status) issues.push(local('没有可核对的程序验收结果','No check results available'));
     return {lines, issues:[...new Set(issues.map(warning))], evidence};
   }

@@ -25,6 +25,9 @@ BINDINGS_FILE = "usage-bindings.json"
 INGESTED_FILE = "usage-ingested.json"
 SESSION_FILE_NAMES = ("session.v4.jsonl.zstd", "session.v4.jsonl", "session.jsonl.zstd", "session.jsonl")
 MAX_SESSION_FILES = 300
+# Run boundaries are recorded in whole seconds.  A session created in the same
+# second as the end is still this run's; the next second is a future run.
+SESSION_WINDOW_SLACK_MS = 1000
 
 
 class UsageUnavailable(RuntimeError):
@@ -400,6 +403,10 @@ def detect_run_session(
         if created_ms is not None and created_ms < start_ms - 5000:
             # An older session (for example the parent DSH session) may be
             # touched during the run; it is not this run's transcript.
+            continue
+        if created_ms is not None and created_ms >= end_ms + SESSION_WINDOW_SLACK_MS:
+            # A later run's session is also "new" relative to this start; the
+            # end boundary is what keeps it out of this run's candidate set.
             continue
         candidates.append({
             **_session_metadata(session, row["path"], row["path_rel"]),
@@ -782,44 +789,87 @@ def _ingest_codex(store: Any, tasks: list[dict[str, Any]]) -> tuple[int, int]:
 # Backfill only unique, bounded run windows
 # --------------------------------------------------------------------------- #
 
+def _dispatch_run_id(row: dict[str, Any]) -> str:
+    match = re.search(r"\[(RUN-[A-Z0-9]+)\]", str(row.get("summary") or ""))
+    if match:
+        return match.group(1)
+    value = row.get("run_id")
+    return str(value) if value else ""
+
+
 def _run_windows(task: dict[str, Any], dispatches: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    windows: list[dict[str, Any]] = []
+    task_id = str(task.get("task_id") or "")
     events = [event for event in (task.get("events") or []) if isinstance(event, dict)]
     rework_starts = [
         _iso_ms(event.get("at"))
         for event in events
         if str(event.get("kind") or "") == "rework" and _iso_ms(event.get("at")) is not None
     ]
-    task_dispatches = [
+    relevant = [
         row for row in dispatches
-        if isinstance(row, dict) and str(row.get("task_id") or "") == str(task.get("task_id") or "")
-        and str(row.get("kind") or "") == "dispatch"
+        if isinstance(row, dict) and str(row.get("task_id") or "") == task_id
     ]
+    # Store.get_dispatches() returns newest first.  Windows are chronological,
+    # so sort here instead of trusting the caller's order: otherwise "following"
+    # points at the previous round and every receipt is matched backwards.
+    task_dispatches = sorted(
+        (row for row in relevant if str(row.get("kind") or "") == "dispatch"),
+        key=lambda row: (
+            _iso_ms(row.get("at")) is None,
+            _iso_ms(row.get("at")) or 0,
+        ),
+    )
+    # A receipt carries the same run id as its dispatch and is the authoritative
+    # end of that executor round.  Keep the first receipt for each run.
+    receipts: dict[str, int] = {}
+    for row in relevant:
+        if str(row.get("kind") or "") != "receipt":
+            continue
+        stamp = _iso_ms(row.get("at"))
+        run_id = _dispatch_run_id(row)
+        if stamp is None or not run_id:
+            continue
+        if run_id not in receipts or stamp < receipts[run_id]:
+            receipts[run_id] = stamp
+    end_events = sorted(
+        (
+            (_iso_ms(event.get("at")), event.get("at"))
+            for event in events
+            if str(event.get("kind") or "") in ("executor_end", "review", "done")
+            and _iso_ms(event.get("at")) is not None
+        ),
+        key=lambda item: item[0],
+    )
+    windows: list[dict[str, Any]] = []
     for index, dispatch in enumerate(task_dispatches):
         start = dispatch.get("at")
         start_ms = _iso_ms(start)
-        match = re.search(r"\[(RUN-[A-Z0-9]+)\]", str(dispatch.get("summary") or ""))
-        run_id = match.group(1) if match else ""
+        run_id = _dispatch_run_id(dispatch)
         following = task_dispatches[index + 1].get("at") if index + 1 < len(task_dispatches) else None
         following_ms = _iso_ms(following)
-        end_candidates = [
-            event.get("at") for event in events
-            if str(event.get("kind") or "") in ("executor_end", "review", "done")
-            and _iso_ms(event.get("at")) is not None
-            and _iso_ms(event.get("at")) >= (start_ms or 0)
-            and (following_ms is None or _iso_ms(event.get("at")) <= following_ms)
-        ]
+        receipt_ms = receipts.get(run_id) if run_id else None
+        if (
+            receipt_ms is not None
+            and (start_ms is None or receipt_ms >= start_ms)
+            and (following_ms is None or receipt_ms <= following_ms)
+        ):
+            end = _iso_from_ms(receipt_ms)
+        else:
+            end_candidates = [
+                at for stamp, at in end_events
+                if (start_ms is None or stamp >= start_ms)
+                and (following_ms is None or stamp <= following_ms)
+            ]
+            end = end_candidates[0] if end_candidates else None
         open_window = False
-        if end_candidates:
-            end = end_candidates[0]
-        elif str(task.get("status") or "") in ("in_progress", "review", "blocked"):
+        if not end and str(task.get("status") or "") in ("in_progress", "review", "blocked"):
             # An unfinished window must not be bound to a synthetic "now"
             # end: that would permanently ingest a partial slice.
             end = None
             open_window = True
-        elif following:
+        elif not end and following:
             end = following
-        else:
+        elif not end:
             end = task.get("updated_at")
         if start and (end or open_window):
             phase = "rework" if any(ms <= (start_ms or 0) for ms in rework_starts) else "develop"
@@ -830,7 +880,7 @@ def _run_windows(task: dict[str, Any], dispatches: list[dict[str, Any]]) -> list
                 "phase": phase,
                 "open": open_window,
             })
-    return windows[:20]
+    return windows[-20:]
 
 
 def _backfill_task(store: Any, task: dict[str, Any], dispatches: list[dict[str, Any]]) -> int:
@@ -839,22 +889,23 @@ def _backfill_task(store: Any, task: dict[str, Any], dispatches: list[dict[str, 
         return 0
     bindings = load_bindings(Path(store.data_dir))
     existing = {str(row.get("run_id") or "") for row in bindings.get(str(task.get("task_id") or ""), [])}
+    seen = set(existing)
     count = 0
     for window in _run_windows(task, dispatches):
         if window.get("open") or not window.get("end"):
             continue
-        if window["run_id"] and window["run_id"] in existing:
-            continue
-        if not window["run_id"]:
+        run_id = str(window.get("run_id") or "")
+        if not run_id or run_id in seen:
             continue
         session = detect_run_session(
-            str(task.get("task_id") or ""), window["run_id"], Path(workspace),
+            str(task.get("task_id") or ""), run_id, Path(workspace),
             {}, window["start"], window["end"], phase=window["phase"],
         )
         if session.get("quality") != "measured" or not session.get("path_rel"):
             continue
         session["source"] = "dsh_session_unique_backfill"
         _add_binding(Path(store.data_dir), str(task.get("task_id") or ""), session)
+        seen.add(run_id)
         count += 1
     return count
 

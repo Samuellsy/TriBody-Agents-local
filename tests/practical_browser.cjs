@@ -6,7 +6,7 @@
  *   node tests/practical_browser.cjs
  *   BASE_URL=http://127.0.0.1:8765/ node tests/practical_browser.cjs
  *
- * Uses Playwright's installed Microsoft Edge channel. It never POSTs, never
+ * Uses Playwright's installed Microsoft Edge channel. It requests advice, never
  * saves a setting, and never creates a task. The empty-data pass intercepts
  * /api/state in the browser only; it does not write server data. The test
  * always closes the browser and has hard timeouts, so it never waits for a
@@ -109,6 +109,11 @@ function assert(condition, message) {
     for (const [rail, tab, selector] of NAV) {
       await openWorkspace(page, rail, tab);
       assert(await page.locator(selector).isVisible(), `${selector} not visible after navigation`);
+      if (tab === 'usage' && await page.locator('[data-recent-task]').count()) {
+        await page.locator('#costBrief table').first().waitFor();
+        await page.locator('#costBrief .brief-history summary').click();
+        await page.locator('#costBrief .brief-history table').waitFor();
+      }
       await closeWorkspace(page);
     }
 
@@ -124,10 +129,25 @@ function assert(condition, message) {
       await inspect.click();
       assert(await page.locator('#taskDetailDialog[open]').count() === 1, 'task detail dialog did not open');
       assert(await page.locator('#copyHandoffBtn').isVisible(), 'handoff action missing');
+      await page.locator('#taskBrief [data-copy-checks]').waitFor();
       await page.locator('#taskDetailDialog [data-close-modal]').click();
     }
     await closeWorkspace(page);
 
+    await page.locator('#railBack').click();
+    await page.locator('#newTaskBtn').click();
+    const source = page.locator('#newTaskForm [name="dispatch_source"]');
+    const initialSource = await source.inputValue();
+    await page.locator('#newTaskForm [name="title"]').fill('检查任务列表');
+    for (const [category,label] of [['frontend','前端交互'],['backend','后端逻辑']]) {
+      await page.locator('#adviceCategory').selectOption(category);
+      await page.locator('#dispatchAdvice strong').filter({hasText:label}).waitFor();
+      assert(await source.inputValue() === initialSource,'advice changed executor without confirmation');
+    }
+    const heading = await page.locator('#dispatchAdvice strong').innerText();
+    await page.locator('[data-use-advice]').click();
+    assert(await source.inputValue() === (heading.includes('DSH')?'codex':'codex-direct-edit'),'incorrect executor');
+    await page.keyboard.press('Escape');
     // Empty-data pass: intercept only /api/state in this browser, keeping all
     // real data untouched. This also exercises empty lists and empty drawer.
     const stateResponse = await context.request.get(`${BASE}api/state?lang=zh`);
