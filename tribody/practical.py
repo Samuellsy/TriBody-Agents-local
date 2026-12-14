@@ -778,13 +778,29 @@ def derive_anomalies(
         if not isinstance(task, dict):
             continue
         tid = str(task.get("task_id") or "")
-        active = task.get("status") in ("in_progress", "review", "blocked")
+        status = str(task.get("status") or "")
+        # "Waiting on a human" is a normal state, never an anomaly:
+        # review = awaiting acceptance, blocked = deliberately parked, done =
+        # finished. Only a task that still claims to be executing can be stuck.
+        working = status == "in_progress"
+        active = working or status in ("review", "blocked")
         updated = _iso(task.get("updated_at") or task.get("created_at"))
-        if active and updated and (current - updated).total_seconds() > float(thresholds["idle_minutes"]) * 60:
+        # A live dispatch means an executor is supposed to be producing events.
+        # Without one, a quiet task is simply idle, not stuck.
+        has_live_dispatch = any(
+            isinstance(d, dict)
+            and str(d.get("task_id") or "") == tid
+            and str(d.get("status") or "") == "active"
+            for d in dispatches
+        )
+        if (working and has_live_dispatch and updated
+                and (current - updated).total_seconds() > float(thresholds["idle_minutes"]) * 60):
             idle_min = int((current - updated).total_seconds() // 60)
-            add("idle", "medium", tid, task.get("title", ""),
-                f"已 {idle_min} 分钟没有新进展", f"No progress for {idle_min} minutes",
-                "确认任务是否卡住；需要时转返工或暂时忽略。", "Check whether it is stuck; rework or ignore temporarily.",
+            add("stalled", "medium", tid, task.get("title", ""),
+                f"执行者已 {idle_min} 分钟没有产生新事件（疑似卡住）",
+                f"The executor produced no new events for {idle_min} minutes",
+                "确认进程是否还活着；必要时终止并重新派单。",
+                "Check whether the process is alive; kill and re-dispatch if needed.",
                 str(task.get("updated_at") or ""))
         failure_texts = []
         for event in task.get("events") or []:
@@ -813,7 +829,7 @@ def derive_anomalies(
                 str(task.get("rework_count")))
         estimate = _finite(task.get("estimate_minutes"))
         created = _iso(task.get("created_at"))
-        if active and estimate and created:
+        if working and estimate and created:
             elapsed_min = (current - created).total_seconds() / 60
             limit = estimate * float(thresholds["duration_over_estimate"])
             if elapsed_min > limit:

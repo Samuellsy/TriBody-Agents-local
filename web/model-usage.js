@@ -168,6 +168,7 @@
   function windowLabel(name) {
     if (name === '5h') return local('5 小时', '5h');
     if (name === 'weekly') return local('周', 'Weekly');
+    if (name === 'balance') return local('账户余额', 'Balance');
     return local('其他', 'Other');
   }
 
@@ -205,7 +206,7 @@
           if (!w || typeof w !== 'object') return null;
           const remaining = clampPct(w.remaining_pct);
           if (remaining === null) return null;
-          const window = w.window === 'weekly' || w.window === '5h' ? w.window : 'other';
+          const window = ['weekly', '5h', 'balance'].includes(w.window) ? w.window : 'other';
           return {
             window,
             remaining_pct: remaining,
@@ -411,16 +412,33 @@
     } catch {}
   }
 
+  // The Gemini supervisor partner follows the hub model: Neon pairs with
+  // Astra, Astra pairs with Carbon. Opus is always the Claude side.
+  function supervisorGemini(hubModel) {
+    return hubModel === 'astra' ? 'carbon' : 'astra';
+  }
+
+  function optionsFor(role, scopeValue) {
+    const scope = normalizeScope(scopeValue);
+    const base = OPTIONS[scope][role] || [];
+    if (role !== 'advisor') return base;
+    return [supervisorGemini(choice('hub', scope)), 'opus'];
+  }
+
   function choice(role, scopeValue) {
     const scope = normalizeScope(scopeValue);
-    const options = OPTIONS[scope][role] || [];
+    const options = optionsFor(role, scope);
     const saved = readChoices()[scope]?.[role] ?? memoryChoices[scope]?.[role];
-    return options.includes(saved) ? saved : (DEFAULTS[scope][role] || options[0]);
+    if (options.includes(saved)) return saved;
+    // The scope default can be out of range once the supervisor list follows
+    // the hub model (direct defaults to Carbon, but Neon needs Astra).
+    const fallback = DEFAULTS[scope][role];
+    return options.includes(fallback) ? fallback : options[0];
   }
 
   function setChoice(role, model, scopeValue) {
     const scope = normalizeScope(scopeValue);
-    if (!(OPTIONS[scope][role] || []).includes(model)) return false;
+    if (!optionsFor(role, scope).includes(model)) return false;
     const choices = readChoices();
     choices[scope][role] = model;
     writeChoices(choices);
@@ -570,7 +588,7 @@
 
   function displayInfo(role, scopeValue, snapshot) {
     const scope = normalizeScope(scopeValue);
-    const options = OPTIONS[scope][role] || [];
+    const options = optionsFor(role, scope);
     const selected = choice(role, scope);
     const model = modelState(selected);
     const meta = MODELS[selected] || MODELS.v4;
@@ -614,6 +632,13 @@
       return local('采集数据已过期；只显示最后时间戳。', 'Collector data is stale; timestamps only.');
     }
     if (model.status === 'unavailable') {
+      // Antigravity (Hub / Supervisors) keeps its subscription quota in the
+      // app itself and exposes no API, so say that instead of blaming a
+      // missing collector.
+      if (role === 'hub' || role === 'advisor') {
+        return local('Antigravity 未提供额度接口；可手动校准或接入采集器。',
+          'Antigravity exposes no quota API; calibrate manually or add a collector.');
+      }
       return local('暂无采集数据，等待采集器。', 'No collector data yet; waiting for collector.');
     }
     if (info.activity?.idle) {
@@ -635,8 +660,35 @@
     const nodes = (snapshot.orbit?.nodes || []).map(node => {
       const info = roles[node.id];
       if (!info) return node;
-      const model = info.model;
-      const note = noteFor(node.id, info);
+      let model = info.model;
+      // The optional per-model collector (model-metrics.json) is not present in
+      // every install. When it has no reading, fall back to the role quota the
+      // orbit snapshot already measured (e.g. the executor key-pool balance)
+      // instead of telling the user there is no data.
+      const fallbackPct = typeof node.remaining_pct === 'number' ? node.remaining_pct : null;
+      if (typeof model.primaryPct !== 'number' && fallbackPct !== null) {
+        const window = node.window || 'balance';
+        model = {
+          ...model,
+          status: 'ok',
+          windows: [{
+            window,
+            remaining_pct: fallbackPct,
+            resets_at: node.resets_at || null,
+            expired: false,
+            status: 'ok',
+          }],
+          primaryPct: fallbackPct,
+          primaryWindow: window,
+          primaryReset: node.resets_at || null,
+          lowestPct: fallbackPct,
+          lowestWindow: window,
+          alertWindow: fallbackPct <= 15 ? { window, remaining_pct: fallbackPct } : null,
+          updated_at: node.synced_at || model.updated_at,
+        };
+      }
+      const note = noteFor(node.id, { ...info, model });
+      const pressure = pressureFor(model);
       return {
         ...node,
         display_name: ROLE_NAMES[node.id],
@@ -662,7 +714,7 @@
         display_activity: info.activity,
         display_note_zh: note,
         display_note_en: note,
-        display_pressure: info.pressure,
+        display_pressure: pressure,
         display_metrics_state: metricsState(),
         // These are the fields orbit.js already renders for task-scoped nodes.
         // Passing them here keeps every planet/detail label consistent without
@@ -677,7 +729,7 @@
         remaining_pct: model.primaryPct,
         resets_at: model.primaryReset,
         window: model.primaryWindow || 'unknown',
-        pressure: info.pressure,
+        pressure,
         quota_note_zh: note,
         quota_note_en: note,
         review_status: review.status || node.review_status || 'pending',
@@ -788,7 +840,7 @@
       display_activity_state: 'unknown',
       display_source: MODELS[selected]?.source || 'dsh',
       display_windows: pct === null ? [] : [{
-        window: node.window === 'weekly' ? 'weekly' : '5h',
+        window: node.window === 'weekly' || node.window === 'balance' ? node.window : '5h',
         remaining_pct: pct,
         resets_at: node.resets_at || null,
         expired: false,
@@ -1011,7 +1063,7 @@
   function miniQuotaHtml(node) {
     node = hydrateNode(node);
     const windows = (node.display_windows || [])
-      .map(w => `${w.window === 'weekly' ? local('周', 'W') : w.window === '5h' ? '5h' : local('其他', 'O')} ${w.expired ? local('过期', 'expired') : `${w.remaining_pct}%`}`)
+      .map(w => `${w.window === 'weekly' ? local('周', 'W') : w.window === 'balance' ? local('余额', 'Bal') : w.window === '5h' ? '5h' : local('其他', 'O')} ${w.expired ? local('过期', 'expired') : `${w.remaining_pct}%`}`)
       .join(' · ');
     const activity = node.display_activity || {};
     const activityBits = [];

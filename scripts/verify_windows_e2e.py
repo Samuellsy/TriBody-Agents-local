@@ -113,7 +113,7 @@ def cmd_service(root):
             info = get(base, "/api/remote-info")
             require(info["lan_enabled"] is lan and info["read_only_lan"] is lan, "LAN flags lost")
             require("169.254." not in json.dumps(info), "Link-local address advertised")
-            for route in ("/", "/orbit", "/widget", "/icon-512.png"):
+            for route in ("/", "/widget", "/icon-512.png"):
                 require(len(get(base, route, False)) > 50, f"Empty asset: {route}")
             require(get(base, "/manifest.webmanifest")["display"] == "standalone", "Manifest display")
         shutil.rmtree(home)  # Windows must release database and subprocess handles.

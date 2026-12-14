@@ -20,7 +20,10 @@ class DirectLauncherTests(unittest.TestCase):
         try:
             store = TriBodyStore(root)
             launcher = str(Path(__file__).resolve().parents[1] / "bin" / "dsh-headless.cmd")
-            cfg = {"executors": {"dsh": {"command": [launcher, "{prompt}"]}}}
+            # event_stream is off here so this test keeps exercising the plain
+            # subprocess.run transport it mocks. Streaming is covered separately
+            # by test_event_stream_trace.py.
+            cfg = {"executors": {"dsh": {"command": [launcher, "{prompt}"], "event_stream": False}}}
             overlay = root / "dsh-headless.local.yml"
             overlay.write_text("[]", encoding="utf-8")
             brief = '验证 DSH\n包含 "引号" 与 & 符号'

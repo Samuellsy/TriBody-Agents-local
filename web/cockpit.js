@@ -100,8 +100,7 @@
     document.querySelectorAll('[data-rail]').forEach(el => {
       el.setAttribute('aria-pressed', String(el.dataset.rail === railCat));
     });
-    $('railToggle').setAttribute('aria-expanded', String(railOpen));
-    setTip($('railToggle'), railOpen ? 'railCollapse' : 'railExpand');
+    $('railToggle')?.setAttribute('aria-expanded', String(railOpen));
     document.body.classList.toggle('dock-collapsed', !dockOpen);
     $('rightDock').classList.toggle('is-collapsed', !dockOpen);
     $('dockToggle').setAttribute('aria-expanded', String(dockOpen));
@@ -502,13 +501,22 @@
     }
     const zh = i18n.getLang() === 'zh';
     const review = scope.supervisor_review || {};
-    const modelLine = modelUsage?.taskScopeText(state)
-      || `Hub ${scope.roles?.hub?.provider || 'Astra'} · Executor ${scope.roles?.executor?.provider || 'DeepSeek'} · Supervisors ${scope.roles?.advisor?.provider || 'Carbon + Opus'}`;
+    // One compact chain instead of three prose lines: origin · roles · id.
+    // Follow the live model selection (Hub Neon pairs with Astra + Opus), not
+    // the static dispatch default.
+    const mvRoles = state?.model_view?.roles;
+    const chain = [
+      mvRoles?.hub?.label || scope.roles?.hub?.provider || 'Astra',
+      mvRoles?.executor?.label || scope.roles?.executor?.provider || 'DeepSeek',
+      mvRoles?.advisor?.provider || scope.roles?.advisor?.provider || 'Carbon + Opus',
+    ].join(' → ');
+    const reviewed = review?.status === 'reviewed' && !!review?.evidence;
     el.hidden = false;
     el.innerHTML = `
       <span class="task-scope-kicker">${esc(zh ? (scope.origin_zh || '直派') : (scope.origin_en || 'Task scope'))}</span>
-      <strong>${esc(modelLine)}</strong>
-      <span class="task-scope-note">${esc(zh ? scope.label_zh : scope.label_en)} · ${esc(scope.task_id)} · ${esc(reviewText(review, zh))}</span>
+      <span class="task-scope-chain">${esc(chain)}</span>
+      <span class="task-scope-task">${esc(scope.task_id)}</span>
+      <span class="task-scope-state" data-state="${reviewed ? 'ok' : 'pending'}">${esc(reviewText(review, zh))}</span>
     `;
   }
 
@@ -539,7 +547,7 @@
           const expired = w.expired || w.status === 'expired';
           const low = !expired && Number(w.remaining_pct) <= 15;
           const empty = !expired && Number(w.remaining_pct) <= 0;
-          const label = w.window === 'weekly' ? (zh ? '周' : 'W') : w.window === '5h' ? '5h' : (w.window || '—');
+          const label = w.window === 'weekly' ? (zh ? '周' : 'W') : w.window === 'balance' ? (zh ? '余额' : 'Bal') : w.window === '5h' ? '5h' : (w.window || '—');
           return `<span class="${expired ? 'is-empty' : empty ? 'is-empty' : low ? 'is-low' : ''}">${esc(label)} <b>${expired ? (zh ? '过期' : 'expired') : `${esc(String(w.remaining_pct))}%`}</b></span>`;
         }).join('')
       : `<span>${local('额度未知', 'quota unknown')}</span>`;
@@ -609,9 +617,16 @@
               <span class="astra">→ Astra ${zh ? '指挥' : 'leads'} ↗</span>
             </button>`)
         : `<div class="role-caption">${esc(zh ? (n.id === 'hub' ? '中枢' : '执行') : (n.id === 'hub' ? 'Hub' : 'Executor'))}</div>`;
+      const primaryWindow = n.display_primary_window === 'balance'
+        ? local('账户余额', 'Balance')
+        : n.display_primary_window === 'weekly'
+          ? local('周', 'Weekly')
+          : n.display_primary_window === '5h'
+            ? local('5 小时', '5h')
+            : (n.display_primary_window || '—');
       const footer = `${advisorExtra}
         <div class="quota-foot">
-          <span>${esc(n.display_primary_window || '—')}</span>
+          <span>${esc(primaryWindow)}</span>
           ${ro ? '' : `<button type="button" class="ghost" style="padding:3px 7px" data-edit-quota="${esc(n.id)}">${t('calibrateBtn')}</button>`}
         </div>`;
       return modelUsage.quotaCardHtml(n, {
@@ -675,7 +690,7 @@
           return `
             <button type="button" class="popover-task-row" style="--row-color:${esc(color)}" data-inspect-task="${esc(tk.task_id)}">
               <i class="charge-bg" style="width:${pct}%"></i>
-              <span class="popover-task-title">${esc(tk.title)}</span>
+              <span class="popover-task-title" title="${esc(tk.title)}">${esc(tk.summary || tk.title)}</span>
               <b class="popover-task-pct">${pct}%</b>
             </button>
           `;
@@ -763,7 +778,7 @@
           <div class="task-top">
             <div class="task-title-wrap">
               <span class="task-dot"></span>
-              <span class="task-title">${esc(task.title)}</span>
+              <span class="task-title">${esc(task.summary || task.title)}</span>
             </div>
             <span class="badge" data-status="${esc(task.status)}">${esc(statusLabel(task.status))} · ${pct}%</span>
           </div>
@@ -999,7 +1014,7 @@
 
   function taskRowHtml(task, extra = '') {
     return `<button type="button" class="rail-task" data-inspect-task="${esc(task.task_id)}">
-      <strong>${esc(task.title || task.task_id)}</strong>
+      <strong>${esc(task.summary || task.title || task.task_id)}</strong>
       <span class="rail-task-meta">
         <span class="badge" data-status="${esc(task.status)}">${esc(statusLabel(task.status))}</span>
         <span>${esc(task.task_id)}</span>
@@ -1147,7 +1162,7 @@
     const shown = recentShowAll ? others : others.slice(0, 6);
     const html = shown.length
       ? shown.map(task => `<button type="button" class="recent-row" data-recent-task="${esc(task.task_id)}">
-          <strong>${esc(task.title || task.task_id)}</strong>
+          <strong>${esc(task.summary || task.title || task.task_id)}</strong>
           <span class="badge" data-status="${esc(task.status)}">${esc(statusLabel(task.status))}</span>
           <small><span>${esc(task.task_id)}</span><span>${esc(task.project || 'default')}</span><span>${formatAgo(task.updated_at)}</span><span>${esc(String(task.progress ?? 0))}%</span></small>
         </button>`).join('')
@@ -1327,7 +1342,6 @@
       }
       const rows = [
         ...info.urls.map(u => ({ label: 'Cockpit', url: u })),
-        ...info.orbit_urls.map(u => ({ label: i18n.getLang() === 'zh' ? '三体轨道' : 'TriBody Orbit', url: u })),
       ];
       $('lanBody').innerHTML = `
         <p style="font-size:13px;margin:8px 0">${t('lanActiveNote')}</p>
@@ -1354,7 +1368,6 @@
       ['> Toggle Demo / Live Mode (D)', () => $('demoToggle').click()],
       ['> Switch Theme (T)', () => $('themeBtn').click()],
       ['> Open iPad / LAN Supervision', () => openLanModal()],
-      [local('> 打开三体轨道', '> Open TriBody Orbit'), () => window.open('/orbit', '_blank')],
       ['> Calibrate Role Quota', () => $('quotaDialog').showModal()],
       ['> New Task (N)', () => $('newTaskBtn').click()],
     ];
@@ -1458,7 +1471,7 @@
     applyChromeState();
     renderRailDetail();
     $('railDetail').scrollTop = 0;
-    if (!expand) $('railToggle').focus({preventScroll:true});
+    if (!expand) $('railBrand').focus({preventScroll:true});
     else if (page !== 'overview') $('railBack').focus({preventScroll:true});
     else document.querySelector('[data-rail="'+previous+'"]')?.focus({preventScroll:true});
   }
@@ -1467,10 +1480,6 @@
     btn.onclick = () => railPage(btn.dataset.rail);
   });
   $('railBack').onclick = () => railPage('overview');
-  $('railToggle').onclick = () => {
-    railPage('overview', !railOpen);
-    try { localStorage.setItem('tribody-rail-open', railOpen ? '1' : '0'); } catch {}
-  };
   $('railBrand').onclick = e => { e.preventDefault(); railPage('overview', !railOpen || railCat !== 'overview'); };
   $('dockToggle').onclick = () => {
     dockOpen = !dockOpen;
@@ -1495,7 +1504,52 @@
   $('logDialog').addEventListener('click', e => {
     if (e.target === $('logDialog')) $('logDialog').close();
   });
+  // The bottom quota cards open on hover: the panel is anchored above the
+  // card, and a short close delay lets the pointer cross the 8px gap into the
+  // panel without it disappearing.  Touch screens keep tap-to-toggle.
+  const quotaHoverCapable = window.matchMedia?.('(hover: hover)').matches ?? true;
+  let quotaHoverTimer = 0;
+  const openQuotaCard = id => {
+    clearTimeout(quotaHoverTimer);
+    quotaHoverTimer = 0;
+    if (!id || openModelId === id) return;
+    openModelId = id;
+    syncTopCards();
+  };
+  const closeQuotaCardSoon = () => {
+    clearTimeout(quotaHoverTimer);
+    quotaHoverTimer = setTimeout(() => {
+      quotaHoverTimer = 0;
+      if (!openModelId) return;
+      openModelId = '';
+      syncTopCards();
+    }, 180);
+  };
+  $('quotaGrid').addEventListener('pointerover', e => {
+    if (!quotaHoverCapable || e.pointerType === 'touch') return;
+    const card = e.target.closest('#quotaGrid .quota-card');
+    if (!card || card.contains(e.relatedTarget)) return;
+    openQuotaCard(card.dataset.modelCard);
+  });
+  $('quotaGrid').addEventListener('pointerout', e => {
+    if (!quotaHoverCapable || e.pointerType === 'touch') return;
+    const card = e.target.closest('#quotaGrid .quota-card');
+    if (!card || card.contains(e.relatedTarget)) return;
+    closeQuotaCardSoon();
+  });
+  // Keyboard users get the same panel: focus opens it, leaving the grid (or
+  // tabbing out of the card) closes it.
+  $('quotaGrid').addEventListener('focusin', e => {
+    const card = e.target.closest('#quotaGrid .quota-card');
+    if (card) openQuotaCard(card.dataset.modelCard);
+  });
+  $('quotaGrid').addEventListener('focusout', e => {
+    const card = e.target.closest('#quotaGrid .quota-card');
+    if (!card || card.contains(e.relatedTarget)) return;
+    closeQuotaCardSoon();
+  });
   $('quotaGrid').addEventListener('click', e => {
+    if (quotaHoverCapable) return;
     const toggle = e.target.closest('[data-model-card-toggle]');
     if (!toggle) return;
     e.stopPropagation();
@@ -1504,6 +1558,13 @@
   });
 
   document.addEventListener('click', e => {
+    // Click anywhere outside the opened rail folds it back to the icon strip.
+    if (railOpen && !e.target.closest('#rail')) {
+      railOpen = false;
+      applyChromeState();
+      renderRailDetail();
+      try { localStorage.setItem('tribody-rail-open', '0'); } catch {}
+    }
     if (openModelId && !e.target.closest('#quotaGrid') && !e.target.closest('#quotaDialog')) {
       openModelId = '';
       syncTopCards();

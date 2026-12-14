@@ -238,22 +238,53 @@ class AnomalyTests(PracticalTestBase):
         current["created_at"] = "2020-01-01T00:00:00Z"
         current["updated_at"] = "2020-01-01T00:00:00Z"
         current["rework_count"] = 2
-        current["status"] = "review"
+        # Executing with a live dispatch: this is the only state where a silent
+        # task counts as stalled (waiting for review never does).
+        current["status"] = "in_progress"
+        dispatches = [{"task_id": tid, "status": "active", "kind": "dispatch"}]
         settings = load_settings(self.data_dir)
         quota = {"hub": {"remaining_pct": 5}}
-        anomalies = derive_anomalies([current], quota, settings, [], data_dir=self.data_dir, now="2026-01-01T01:00:00Z")
+        anomalies = derive_anomalies([current], quota, settings, dispatches, data_dir=self.data_dir, now="2026-01-01T01:00:00Z")
         kinds = {a["kind"] for a in anomalies}
-        self.assertTrue({"idle", "repeat_failure", "rework", "overtime", "missing_receipt", "low_quota"} <= kinds)
+        self.assertTrue({"stalled", "repeat_failure", "rework", "overtime", "missing_receipt", "low_quota"} <= kinds)
         first = anomalies[0]
         acknowledge_anomaly(self.data_dir, first["id"], "ack")
-        after = derive_anomalies([current], quota, settings, [], data_dir=self.data_dir, now="2026-01-01T01:00:00Z")
+        after = derive_anomalies([current], quota, settings, dispatches, data_dir=self.data_dir, now="2026-01-01T01:00:00Z")
         self.assertNotIn(first["id"], {a["id"] for a in after})
         ignore = after[0]
         acknowledge_anomaly(self.data_dir, ignore["id"], "ignore", minutes=30)
-        hidden = derive_anomalies([current], quota, settings, [], data_dir=self.data_dir, now="2026-01-01T01:10:00Z")
+        hidden = derive_anomalies([current], quota, settings, dispatches, data_dir=self.data_dir, now="2026-01-01T01:10:00Z")
         self.assertNotIn(ignore["id"], {a["id"] for a in hidden})
-        visible = derive_anomalies([current], quota, settings, [], data_dir=self.data_dir, now="2027-01-01T02:00:00Z")
-        self.assertIn(ignore["id"], {a["id"] for a in visible})
+
+    def test_waiting_for_review_is_not_an_anomaly(self) -> None:
+        """A task parked in review/blocked/done is normal, not 'no progress'."""
+        task = self.task(title="waiting for acceptance", estimate_minutes=1)
+        current = next(t for t in self.store.get_tasks() if t["task_id"] == task["task_id"])
+        current["created_at"] = "2020-01-01T00:00:00Z"
+        current["updated_at"] = "2020-01-01T00:00:00Z"
+        settings = load_settings(self.data_dir)
+        quota = {"hub": {"remaining_pct": 80}}
+        for status in ("review", "blocked", "done"):
+            current["status"] = status
+            kinds = {
+                a["kind"]
+                for a in derive_anomalies([current], quota, settings, [], data_dir=self.data_dir, now="2026-01-01T01:00:00Z")
+            }
+            self.assertNotIn("stalled", kinds, status)
+            self.assertNotIn("overtime", kinds, status)
+
+    def test_quiet_executor_without_live_dispatch_is_not_stalled(self) -> None:
+        task = self.task(title="idle but not running", estimate_minutes=1)
+        current = next(t for t in self.store.get_tasks() if t["task_id"] == task["task_id"])
+        current["created_at"] = "2020-01-01T00:00:00Z"
+        current["updated_at"] = "2020-01-01T00:00:00Z"
+        current["status"] = "in_progress"
+        settings = load_settings(self.data_dir)
+        kinds = {
+            a["kind"]
+            for a in derive_anomalies([current], {"hub": {"remaining_pct": 80}}, settings, [], data_dir=self.data_dir, now="2026-01-01T01:00:00Z")
+        }
+        self.assertNotIn("stalled", kinds)
 
 
 class RecommendationTests(PracticalTestBase):

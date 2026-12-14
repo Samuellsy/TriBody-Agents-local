@@ -349,10 +349,10 @@
         node.reviewed = review.status === 'reviewed' && !!review.evidence;
         node.reviewers = review.reviewers || node.reviewers;
       }
-      // Keep the transient direct-task view from borrowing the configured
-      // Neon/Astra quota when that model is not part of this dispatch.
-      if (node.id === 'executor' || role?.quota_applicable === false
-        || (node.id === 'hub' && scope.initiator === 'codex')) {
+      // Keep the transient direct-task view from borrowing a different model's
+      // quota when that model is not part of this dispatch.  Hub and executor
+      // quotas are role-level, so they stay visible for every dispatcher.
+      if (role?.quota_applicable === false) {
         const provider = role?.provider || node.provider || '';
         Object.assign(node, {
           remaining_pct: null,
@@ -442,19 +442,8 @@
           </div>
           <div class="orbit-toolbar">
             <p class="orbit-hint" data-i18n="orbitHint"></p>
-            <div class="orbit-tools">
-              <button type="button" data-action="reset" data-i18n="orbitReset"></button>
-              <button type="button" data-action="in" aria-label="Zoom in">+</button>
-              <button type="button" data-action="out" aria-label="Zoom out">−</button>
-              <button type="button" data-action="pause"></button>
-            ${root.id === 'orbitMount' ? '<a href="/orbit" target="_blank" rel="noopener" class="orbit-full-link" data-i18n="btnOrbitFull">'+esc(t('btnOrbitFull'))+'</a>' : ''}
-            </div>
           </div>
         </div>
-        <aside class="orbit-card" hidden>
-          <button type="button" class="orbit-close" aria-label="Close">×</button>
-          <div class="orbit-card-content" aria-live="polite"></div>
-        </aside>
         <div class="orbit-task-popover" hidden role="dialog" aria-label="Task progress">
           <button type="button" class="orbit-task-popover-close" aria-label="Close">×</button>
           <div class="orbit-task-popover-body"></div>
@@ -472,7 +461,6 @@
       const canvas = $('canvas');
       const ctx = canvas.getContext('2d');
       const nodesLayer = $('.orbit-nodes');
-      const card = $('.orbit-card');
       const syncEl = $('.orbit-sync');
       const demoBadge = $('.orbit-demo-badge');
       const scopeBadge = $('.orbit-scope-badge');
@@ -507,6 +495,9 @@
       };
 
       let state = null;
+      // Full /api/state snapshot (the first argument is only the orbit
+      // projection). The executor trace lives on the snapshot.
+      let snapshotState = null;
       let selected = null;
       let offline = false;
       let dirty = true;
@@ -524,6 +515,7 @@
       let previous = 0;
       let frameId = 0;
       let timerId = 0;
+      let drawErrorLogged = false;
       let drag = null;
       let planetDrag = null;
       let press = null;
@@ -574,8 +566,7 @@
       // A seat that is still clear is reused instead of being re-scored, so a
       // chip only moves when it actually has to dodge something.
       const labelSeats = {};
-      let crowdSide = 0;
-      let crowdSince = 0;
+      
       const glowSprites = new Map();
       const nodeButtons = {};
       const nodeSizes = {};
@@ -612,6 +603,181 @@
         nodeButtons[id] = b;
         nodeSizes[id] = { w: 96, h: 40 };
         lastNodePos[id] = { tx: NaN, ty: NaN, zi: '' };
+        // The trace panels are hover-only: the stage stays clean until the
+        // pointer rests on a body.
+        b.addEventListener('pointerenter', () => setHoverTrace(id));
+        b.addEventListener('pointerleave', () => setHoverTrace(''));
+      }
+
+      let hoverTrace = '';
+      let hoverTraceTimer = 0;
+      // `?trace=hub|executor|advisor` pins one panel open (screenshots/demos).
+      const pinnedTrace = new URLSearchParams(location.search).get('trace') || '';
+      function setHoverTrace(id) {
+        clearTimeout(hoverTraceTimer);
+        if (!id) {
+          hoverTraceTimer = setTimeout(() => {
+            if (hoverTrace) {
+              hoverTrace = '';
+              renderTraces();
+            }
+          }, 220);
+          return;
+        }
+        if (hoverTrace === id) return;
+        hoverTrace = id;
+        renderTraces();
+      }
+
+      // Live per-role trace panels, docked under each body's chip. Only the last
+      // three steps are shown; the panel hides itself when a role is quiet.
+      const traceEls = {};
+      const traceCache = {};
+      for (const roleId of Object.keys(models)) {
+        const el = document.createElement('div');
+        el.className = 'orbit-trace';
+        el.dataset.role = roleId;
+        el.hidden = true;
+        el.setAttribute('aria-live', 'polite');
+        nodesLayer.append(el);
+        el.addEventListener('pointerenter', () => setHoverTrace(roleId));
+        el.addEventListener('pointerleave', () => setHoverTrace(''));
+        traceEls[roleId] = el;
+        traceCache[roleId] = '';
+      }
+
+      const TRACE_HEAD = {
+        hub: { zh: '中枢动作', en: 'Hub actions' },
+        executor: { zh: '执行过程', en: 'Executor trace' },
+        advisor: { zh: '监工动作', en: 'Supervisor actions' },
+      };
+      const EVENT_LABEL = { dispatch: '派单', receipt: '回执', consult: '请示' };
+      const TRACE_STEPS = 3;
+      const TRACE_WINDOW_MS = 30 * 60 * 1000;
+
+      // Dispatch briefs may open with a bare template row
+      // ("任务 / 轮次 / 执行者 / 工作目录："); treat it as unnamed.
+      function briefTitle(text) {
+        const value = String(text || '').replace(/\s+/g, ' ').trim();
+        if (!value) return '';
+        const bare = value.replace(/[\s/、，,|｜:：\-#*•]+/g, '');
+        const labels = ['任务', '轮次', '执行者', '工作目录', '实际执行者', '产物版本']
+          .filter(tok => bare.includes(tok));
+        if (labels.length >= 2
+          && bare.length <= labels.reduce((n, tok) => n + tok.length, 0) + 2) return '';
+        return value;
+      }
+
+      function traceKindClass(kind) {
+        return ({
+          status: 'is-step', text: 'is-text', thinking: 'is-text', final: 'is-done',
+          tool: 'is-tool', tool_call: 'is-tool', tool_result: 'is-tool',
+          session: 'is-session', dispatch: 'is-tool', receipt: 'is-done', consult: 'is-text',
+        })[kind] || 'is-step';
+      }
+
+      function traceFor(roleId, zh) {
+        if (roleId === 'executor') {
+          const trace = snapshotState?.run_trace || state?.run_trace;
+          const events = Array.isArray(trace?.events) ? trace.events : [];
+          if (!trace || !events.length) return null;
+          // Step-start / session bookkeeping is just noise in a 3-row panel:
+          // prefer what the agent is actually doing (thinking, tools, text).
+          const visible = events.filter(ev => {
+            if (ev.kind === 'session') return false;
+            if (ev.kind === 'status' && (ev.phase === 'step_start' || ev.phase === 'turn_start')) return false;
+            return true;
+          });
+          const items = (visible.length ? visible : events).slice(-TRACE_STEPS);
+          const tasks = Array.isArray(snapshotState?.tasks) ? snapshotState.tasks : [];
+          const task = trace.task_id
+            ? tasks.find(t => t.task_id === trace.task_id)
+            : tasks.find(t => t.owner === 'executor' && t.status === 'in_progress');
+          const taskName = task
+            ? (briefTitle(task.summary || task.title) || task.project || task.task_id || '')
+            : '';
+          return {
+            key: [trace.run_id, trace.task_id, trace.active, items.length, items[items.length - 1]?.label].join('|'),
+            active: !!trace.active,
+            stamp: trace.task_id || String(trace.run_id || '').replace(/^RUN-/, ''),
+            taskName,
+            items: items.map(ev => ({ kind: ev.kind, label: ev.label || ev.kind || '', detail: ev.detail || '' })),
+          };
+        }
+        // Hub / supervisor: their activity is the dispatch + receipt + consult
+        // feed already recorded per role, not a model event stream.
+        const now = Date.now();
+        const matching = (state?.events || []).filter(ev => {
+          if (!ev || !ev.at) return false;
+          return roleId === 'advisor'
+            ? (ev.source === 'advisor' || ev.target === 'advisor')
+            : ev.source === roleId;
+        });
+        // Prefer recent activity, but never leave the panel empty: when the
+        // last dispatch is hours old, show the latest events anyway.
+        const recent = matching.filter(ev => now - Date.parse(ev.at) <= TRACE_WINDOW_MS);
+        const evs = (recent.length ? recent : matching).slice(-TRACE_STEPS);
+        if (!evs.length) return null;
+        const tasks = Array.isArray(snapshotState?.tasks) ? snapshotState.tasks : [];
+        const node = (state?.nodes || []).find(n => n.id === roleId);
+        const latest = evs[evs.length - 1];
+        const when = latest.at ? new Date(latest.at).toLocaleTimeString(zh ? 'zh-CN' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+        return {
+          key: evs.map(e => e.id || e.at).join('|') + (node?.active ? '|a' : ''),
+          active: !!node?.active,
+          stamp: when,
+          items: evs.map(ev => {
+            const verb = EVENT_LABEL[ev.kind] || ev.kind || '';
+            let body = briefTitle(String(ev.summary || '').replace(/^\[[^\]]+\]\s*/, ''));
+            if (!body) {
+              const task = tasks.find(t => t.task_id === ev.task_id);
+              body = task
+                ? (briefTitle(task.summary || task.title) || task.project || task.task_id || '')
+                : (ev.task_id || '');
+            }
+            body = body.slice(0, 40);
+            return { kind: ev.kind, label: `${verb}${body ? ' · ' + body : ''}` };
+          }),
+        };
+      }
+
+      // Stream what each role is doing right now: the executor's model events
+      // (turns, steps, tool calls) plus the hub/supervisor dispatch history.
+      function renderTraces() {
+        const zh = i18n.getLang() === 'zh';
+        for (const roleId of Object.keys(traceEls)) {
+          const el = traceEls[roleId];
+          const data = traceFor(roleId, zh);
+          // Hover-only: nothing is docked on the stage unless the pointer is
+          // resting on this body (or its panel).
+          if (!data || (hoverTrace !== roleId && pinnedTrace !== roleId)) {
+            el.hidden = true;
+            continue;
+          }
+          if (data.key === traceCache[roleId]) {
+            el.hidden = false;
+            continue;
+          }
+          traceCache[roleId] = data.key;
+          const meta = TRACE_HEAD[roleId] || { zh: roleId, en: roleId };
+          const head = `<div class="orbit-trace-head">`
+            + `<span class="trace-dot${data.active ? ' is-live' : ''}"></span>`
+            + `<span>${zh ? meta.zh : meta.en}</span>`
+            + `<em>${esc(data.stamp)} · ${data.active ? (zh ? '运行中' : 'running') : (zh ? '已结束' : 'finished')}</em>`
+            + `</div>`;
+          const taskLine = data.taskName
+            ? `<div class="orbit-trace-task" title="${esc(data.taskName)}">`
+              + `${esc(data.taskName.slice(0, 52))}${data.taskName.length > 52 ? '…' : ''}</div>`
+            : '';
+          const items = data.items.map((it, i) => {
+            const cls = traceKindClass(it.kind);
+            const tail = i === data.items.length - 1 ? ' is-last' : '';
+            return `<li class="orbit-trace-item ${cls}${tail}"><span class="trace-mark"></span>`
+              + `<span class="trace-text" title="${esc(it.detail || it.label)}">${esc(it.label)}</span></li>`;
+          }).join('');
+          el.innerHTML = `${head}${taskLine}<ol class="orbit-trace-list">${items}</ol>`;
+          el.hidden = false;
+        }
       }
 
       const A = models.hub.at;
@@ -626,11 +792,13 @@
       const ORBIT_SCALE = 0.82;
       const mainOrbit = u => {
         const angle = u * Math.PI * 2;
-        const x = 2.56 * Math.cos(angle), y = .88 * Math.sin(angle);
+        // Wider ellipse than the original 2.56: the green executor body reads
+        // as its own travelling companion rather than hugging the blue hub.
+        const x = 3.55 * Math.cos(angle), y = 1.02 * Math.sin(angle);
         return [
           (x * .978 + y * .209) * ORBIT_SCALE,
           (y * .978 - x * .209) * ORBIT_SCALE,
-          1.46 * Math.sin(angle) * ORBIT_SCALE,
+          1.68 * Math.sin(angle) * ORBIT_SCALE,
         ];
       };
 
@@ -1732,55 +1900,91 @@
         // grab-sized hole around it in every seat cost.
         const hubPoint = points.find(pt => pt.id === 'hub');
         const hubGrab = hubPoint ? Math.max(30, hubPoint.r + 10) : 0;
-        // Seat the hub last: when the executor and advisor labels both end up
-        // on the same side of the stage, the hub chip is pushed to the other
-        // side instead of stacking a third chip into the same column.
+        // The chips no longer inherit an implicit slot order: each one picks
+        // an explicit compass heading, and the three headings are scored
+        // together, so the chips fan out instead of piling onto one side.  A
+        // body in the upper half never opens its chip downwards over its own
+        // planet, and two chips that end up close are forced onto different
+        // headings.
+        const LABEL_DIRS = {
+          W:  { dx: -1, dy:  0 },
+          E:  { dx:  1, dy:  0 },
+          N:  { dx:  0, dy: -1 },
+          S:  { dx:  0, dy:  1 },
+          NW: { dx: -1, dy: -1 },
+          NE: { dx:  1, dy: -1 },
+          SW: { dx: -1, dy:  1 },
+          SE: { dx:  1, dy:  1 },
+        };
+        // Role intent: the hub reads to its left, the executor to its right,
+        // and the supervisors above or beside the body.  Rank penalties are
+        // small, so a blocked heading still loses to a clean lower-ranked one.
+        const ROLE_DIR_ORDER = {
+          hub:      ['W', 'NW', 'SW', 'N', 'E', 'NE', 'SE', 'S'],
+          executor: ['E', 'NE', 'SE', 'N', 'S', 'W', 'NW', 'SW'],
+          advisor:  ['N', 'NE', 'NW', 'E', 'W', 'SE', 'SW', 'S'],
+        };
+        const dirRank = (id, key) => {
+          const order = ROLE_DIR_ORDER[id] || ROLE_DIR_ORDER.hub;
+          const i = order.indexOf(key);
+          return i < 0 ? order.length : i;
+        };
+
+        // Chips sharing a heading look like one merged block, especially when
+        // they are close; the exact same diagonal is the worst case.
+        const dirConflict = (aKey, bKey, gap) => {
+          const a = LABEL_DIRS[aKey];
+          const b = LABEL_DIRS[bKey];
+          if (!a || !b) return 0;
+          const near = gap < 300;
+          let cost = 0;
+          if (aKey === bKey) cost += near ? 640 : 180;
+          else if (a.dx && b.dx && a.dx === b.dx) cost += near ? 260 : 90;
+          if (a.dy && b.dy && a.dy === b.dy) cost += near ? 130 : 45;
+          return cost;
+        };
         const labelOrder = points.filter(p => p.id !== 'hub')
           .concat(points.filter(p => p.id === 'hub'));
-        const labelSides = {};
+        const clampSeatX = (x, lw) => Math.round(Math.max((insets.left || 0) + 12, Math.min(w - (insets.right || 0) - lw - 16, x)));
+        const clampSeatY = (y, lh) => Math.round(Math.max((insets.top || 0) + 8, Math.min(h - (insets.bottom || 0) - lh - 10, y)));
+        const seats = [];
+        // Remember the heading each chip used last frame so the search keeps
+        // it unless another heading is clearly better (no twitching).
+        const prevDirs = {};
         for (const p of labelOrder) {
-          const b = nodeButtons[p.id];
+          const prev = labelSeats[p.id];
+          // Older frames only stored the offset; the heading is what matters,
+          // so prefer the recorded key and fall back to the offset signs.
+          if (prev?.dir) {
+            prevDirs[p.id] = prev.dir;
+            continue;
+          }
+          if (!prev) continue;
+          const hx = Math.abs(prev.dx) < 10 ? 0 : Math.sign(prev.dx);
+          const hy = Math.abs(prev.dy) < 10 ? 0 : Math.sign(prev.dy);
+          prevDirs[p.id] = Object.keys(LABEL_DIRS).find(key => {
+            const d = LABEL_DIRS[key];
+            return d.dx === hx && d.dy === hy;
+          }) || '';
+        }
+        for (const p of labelOrder) {
           const {w:lw, h:lh} = nodeSizes[p.id];
-          // Keep chips inside the unobstructed part of the stage so the left
-          // rail and right task dock never cover a clickable label.
-          // Keep a visible gutter between a chip and the fixed chrome; the
-          // right task dock used to sit only ~4px from the clamped edge at
-          // 1280px, so the Executor chip could visually merge into it.
-          const clampLabelX = x => Math.round(Math.max((insets.left || 0) + 12, Math.min(w - (insets.right || 0) - lw - 16, x)));
-          const clampLabelY = y => Math.round(Math.max((insets.top || 0) + 8, Math.min(h - (insets.bottom || 0) - lh - 10, y)));
           const lx = p.x;
           const ly = p.y;
-          const dir = lx < w*.45 ? -1 : 1;
-          const up = w < 600 ? (p.id === 'advisor' ? -1 : p.id === 'executor' ? 1 : -1)
-            : p.id === 'advisor' ? 1 : -1;
-          const offset = p.id === 'advisor' ? 1.38 : 1;
-          const positions = w < 600
-            ? [[0,up], [dir,up], [dir,-up], [0,-up], [-dir,up], [-dir,-up], [dir,0], [-dir,0],
-              [0,up*2], [dir*2,up], [dir*2,-up], [0,-up*2], [-dir*2,up], [-dir*2,-up]]
-            : [[dir,up], [dir,-up], [0,up], [0,-up], [-dir,up], [-dir,-up], [dir,0], [-dir,0]];
-          // Only the hub dodges the other two: opposite-side seats win, then
-          // centred seats, and seats on the crowded side are a last resort.
-          // The dodge only arms after the crowding has held for a moment, so a
-          // chip does not twitch while a body crosses the centre line.
-          const otherSide = p.id === 'hub' && labelSides.executor
-            && labelSides.executor === labelSides.advisor ? labelSides.executor : 0;
-          if (p.id === 'hub' && otherSide !== crowdSide) {
-            crowdSide = otherSide;
-            crowdSince = performance.now();
-          }
-          const crowdActive = p.id === 'hub' && crowdSide
-            && performance.now() - crowdSince > 1200;
-          const crowdedSide = crowdActive ? crowdSide : 0;
-          const sideOf = x => (x + lw/2) < w/2 - 10 ? -1 : (x + lw/2) > w/2 + 10 ? 1 : 0;
-          // Hard blockers only (bodies, other chips, the hub grab point). Used
-          // to decide whether an existing seat is still good enough to keep.
+          const offset = p.id === 'advisor' ? 1.85 : 1;
+          const clearX = p.r*offset + lw/2 + 16;
+          const clearY = p.r + lh/2 + 12;
+          // A chip whose body sits in the upper half must never open downwards:
+          // that is the card that used to hang over the planet.
+          const topBody = ly < h*0.42;
+          // Hard blockers: bodies, the hub grab hole, and anything reserved
+          // before the chips (the expanded task dock).  Chip-versus-chip cost
+          // is handled pairwise by the combined search below.
           const blockedCost = (x, y) => {
             let cost = 0;
             for (const pt of points) {
-              const px = pt.x;
-              const py = pt.y;
-              const dist = Math.hypot(Math.max(0,x-px,px-x-lw), Math.max(0,y-py,py-y-lh));
-              cost += Math.max(0,pt.r+8-dist);
+              const dist = Math.hypot(Math.max(0,x-pt.x,pt.x-x-lw), Math.max(0,y-pt.y,pt.y-y-lh));
+              cost += Math.max(0, pt.r+8-dist);
             }
             if (hubPoint) {
               const gx = Math.max(0, x - hubPoint.x, hubPoint.x - (x + lw));
@@ -1788,124 +1992,125 @@
               if (Math.hypot(gx, gy) < hubGrab) cost += 900;
             }
             for (const box of labelBoxes) {
-              if (x < box.right+5 && x+lw > box.x-5 && y < box.bottom+5 && y+lh > box.y-5) cost += 180;
+              if (x < box.right+5 && x+lw > box.x-5 && y < box.bottom+5 && y+lh > box.y-5) cost += 420;
             }
             return cost;
           };
-          const seatCost = (x, y) => {
-            let cost = blockedCost(x, y);
-            if (crowdedSide) {
-              const side = sideOf(x);
-              if (side === crowdedSide) cost += 260;
-              else if (side === 0) cost += 60;
-            }
-            // When a move is unavoidable, prefer a seat near the one the chip
-            // is already in over a long hop across the stage.
-            if (keepSeat) cost += Math.min(90, 0.12 * Math.hypot(x - keepSeat.x, y - keepSeat.y));
-            if (x+lw > w-154 && y+lh > h-40) cost += 120;
-            if (x < 200 && y < 29 && root.dataset.taskScope) cost += 100;
-            return cost;
-          };
-          // Keep the current seat while nothing is in the way; the search below
-          // only runs when the chip would overlap a body, a chip or the grab
-          // point, or when the hub has to dodge the crowded side.
-          const prevSeat = labelSeats[p.id];
-          let keep = null;
-          let keepSeat = null;
-          if (prevSeat && !(dock && !dock.inline && p.id === popoverTaskId)) {
-            const x = clampLabelX(p.x + prevSeat.dx);
-            const y = clampLabelY(p.y + prevSeat.dy);
-            keepSeat = { x, y };
-            const overToolbar = x + lw > w - 154 && y + lh > h - 40;
-            const overScope = x < 200 && y < 29 && !!root.dataset.taskScope;
-            if (blockedCost(x, y) <= 8 && !overToolbar && !overScope
-              && !(crowdedSide && sideOf(x) === crowdedSide)) {
-              keep = { x, y };
-            }
-          }
-          // Prefer a seat that is fully inside the stage, and keep it near the
-          // body it annotates.  A seat that has to be clamped to the edge can
-          // pin both axes, leaving the label behind while its body keeps
-          // orbiting (very visible on a wide advisor chip).  If no full-length
-          // seat fits, shorten the leader towards the body in a second pass
-          // rather than freezing the label at the edge.
-          const NEAR = 340;
-          // A clean seat on the far side of the crowd, if one exists: the hub
-          // only abandons a stable seat for this.
-          const dodgeTarget = crowdedSide ? -crowdedSide : 0;
-          let dodgeCost = Infinity, dodgeX = 0, dodgeY = 0;
-          let tx = 0, ty = 0;
-          let freeCost = Infinity, freeX = 0, freeY = 0;
-          let farCost = Infinity, farX = 0, farY = 0;
-          let pinnedCost = Infinity, pinX = 0, pinY = 0;
-          for (const [dx,dy] of positions) {
-            const idealX = lx - lw/2 + dx*(p.r*offset + lw/2 + 16);
-            const idealY = ly - lh/2 + dy*(p.r + lh/2 + 12);
-            const x = clampLabelX(idealX);
-            const y = clampLabelY(idealY);
-            const cost = seatCost(x, y);
-            const pinned = Math.abs(x - idealX) > 0.5 || Math.abs(y - idealY) > 0.5;
-            const near = Math.hypot(x - lx, y - ly) <= NEAR;
-            if (dodgeTarget && sideOf(x) === dodgeTarget && blockedCost(x, y) <= 8
-              && cost < dodgeCost) {
-              dodgeCost = cost;
-              dodgeX = x;
-              dodgeY = y;
-            }
-            if (pinned && near) {
-              if (cost < pinnedCost) { pinnedCost = cost; pinX = x; pinY = y; }
-            } else if (!pinned) {
-              if (near) {
-                if (cost < freeCost) {
-                  freeCost = cost;
-                  freeX = x;
-                  freeY = y;
-                  if (!cost) break;
-                }
-              } else if (cost < farCost) {
-                farCost = cost;
-                farX = x;
-                farY = y;
-              }
-            }
-          }
-          if (keep && !(dodgeCost < Infinity && sideOf(keep.x) !== dodgeTarget)) {
-            tx = keep.x;
-            ty = keep.y;
-          } else if (dodgeCost < Infinity) {
-            tx = dodgeX;
-            ty = dodgeY;
-          } else if (freeCost < Infinity) {
-            tx = freeX;
-            ty = freeY;
-          } else if (farCost < Infinity) {
-            tx = farX;
-            ty = farY;
+          const cands = [];
+          if (dock && !dock.inline && p.id === popoverTaskId) {
+            cands.push({ key: 'DOCK', x: dock.x, y: dock.y, w: lw, h: lh,
+              right: dock.x + lw, bottom: dock.y + lh, cost: 0 });
           } else {
-            let best = Infinity, farBest = Infinity, shrinkX = 0, shrinkY = 0;
-            let nearBest = Infinity, nearX = 0, nearY = 0;
-            for (const [dx,dy] of positions.concat([[0,0]])) {
-              const ox = dx*(p.r*offset + lw/2 + 16) - lw/2;
-              const oy = dy*(p.r + lh/2 + 12) - lh/2;
-              let scale = 1;
-              if (ox > 1e-3) scale = Math.min(scale, (w - 4 - lw - lx) / ox);
-              else if (ox < -1e-3) scale = Math.min(scale, (4 - lx) / ox);
-              if (oy > 1e-3) scale = Math.min(scale, (h - 6 - lh - ly) / oy);
-              else if (oy < -1e-3) scale = Math.min(scale, (4 - ly) / oy);
-              scale = Math.max(0, Math.min(1, scale));
-              const x = clampLabelX(lx + scale*ox);
-              const y = clampLabelY(ly + scale*oy);
-              const cost = seatCost(x, y) + (1 - scale) * 30;
-              if (Math.hypot(x - lx, y - ly) <= NEAR) {
-                if (cost < nearBest) { nearBest = cost; nearX = x; nearY = y; }
-              } else if (cost < farBest) {
-                farBest = cost; shrinkX = x; shrinkY = y;
+            for (const key of ROLE_DIR_ORDER[p.id] || Object.keys(LABEL_DIRS)) {
+              const dir = LABEL_DIRS[key];
+              const idealX = lx - lw/2 + dir.dx*clearX;
+              const idealY = ly - lh/2 + dir.dy*clearY;
+              const x = clampSeatX(idealX, lw);
+              const y = clampSeatY(idealY, lh);
+              const pin = Math.hypot(x - idealX, y - idealY);
+              let cost = blockedCost(x, y);
+              cost += dirRank(p.id, key) * 11;
+              cost += pin * 0.6 + (pin > 0.5 ? 55 : 0);
+              if (topBody && dir.dy > 0) cost += 720;
+              if (x + lw > w - 154 && y + lh > h - 40) cost += 120;
+              if (x < 200 && y < 29 && root.dataset.taskScope) cost += 100;
+              cost += Math.min(150, 0.09 * Math.hypot(x - lx, y - ly));
+              if (prevDirs[p.id] === key) cost -= 55;
+              cands.push({ key, x, y, w: lw, h: lh, right: x + lw, bottom: y + lh, cost });
+            }
+          }
+          seats.push({ id: p.id, lx, ly, lw, lh, cands });
+        }
+        // Pick the heading combination that keeps every chip off the bodies
+        // and the other chips, then spreads the headings.  8^3 combinations is
+        // small enough to score exhaustively each frame.
+        let bestCombo = null;
+        const comboCost = combo => {
+          let cost = 0;
+          for (const seat of combo) cost += seat.cost;
+          for (let i = 0; i < combo.length; i++) {
+            for (let j = i+1; j < combo.length; j++) {
+              const a = combo[i];
+              const b = combo[j];
+              const ox = Math.min(a.right, b.right) - Math.max(a.x, b.x);
+              const oy = Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y);
+              if (ox > 0 && oy > 0) {
+                cost += 1400 + ox * oy * 0.6;
+              } else {
+                const gap = Math.hypot(
+                  Math.max(0, Math.max(a.x - b.right, b.x - a.right)),
+                  Math.max(0, Math.max(a.y - b.bottom, b.y - a.bottom)));
+                if (gap < 10) cost += 160;
+                cost += dirConflict(a.key, b.key, gap);
               }
             }
-            if (nearBest < Infinity) { best = nearBest; tx = nearX; ty = nearY; }
-            else if (farBest < Infinity) { best = farBest; tx = shrinkX; ty = shrinkY; }
-            if (pinnedCost < best) { tx = pinX; ty = pinY; }
           }
+          return cost;
+        };
+        const searchSeats = (idx, combo) => {
+          if (idx === seats.length) {
+            const cost = comboCost(combo);
+            if (!bestCombo || cost < bestCombo.cost) bestCombo = { combo: combo.slice(), cost };
+            return;
+          }
+          for (const cand of seats[idx].cands) {
+            combo.push(cand);
+            searchSeats(idx + 1, combo);
+            combo.pop();
+          }
+        };
+        // Rebuild last frame's heading combination first.  While a body is
+        // being dragged the whole scene moves under the pointer, so the chips
+        // keep their headings and simply ride along; planning resumes on
+        // release.  This is what stops the labels from hopping mid-drag.
+        const prevCombo = [];
+        for (const spec of seats) {
+          const cand = spec.cands.find(c => c.key === prevDirs[spec.id]);
+          if (!cand) { prevCombo.length = 0; break; }
+          prevCombo.push(cand);
+        }
+        // A planet drag or a camera drag both move the whole scene under the
+        // pointer; freeze the headings while it moves and re-plan once it has
+        // settled.  Camera inertia counts too, so the chips do not hop while
+        // the view glides to a stop after release.
+        const sceneMoving = !!(planetDrag || drag
+          || Math.abs(velocity) + Math.abs(tiltVelocity) > 0.00002);
+        const frozen = !!(sceneMoving && seats.length && prevCombo.length === seats.length);
+        let chosenSeats = frozen ? prevCombo : [];
+        if (!frozen) {
+          searchSeats(0, []);
+          chosenSeats = bestCombo ? bestCombo.combo : [];
+          // Keep the previous headings while they are still nearly as good;
+          // near the centre two headings can trade places frame after frame.
+          if (seats.length && prevCombo.length === seats.length) {
+            const prevCost = comboCost(prevCombo);
+            if (prevCost <= (bestCombo ? bestCombo.cost : Infinity) + 60) {
+              chosenSeats = prevCombo;
+            }
+          }
+        }
+        // ?labels prints the seat plan for layout checks and screenshots.
+        if (location.search.includes('labels')) {
+          window.__tribodySeats = seats.map((spec, i) => {
+            const c = chosenSeats[i];
+            return c ? {
+              id: spec.id, dir: c.key, x: c.x, y: c.y, cost: Math.round(c.cost),
+              bx: Math.round(spec.lx), by: Math.round(spec.ly), lw: spec.lw, lh: spec.lh,
+              cands: spec.cands.map(k => ({ key: k.key, x: k.x, y: k.y, cost: Math.round(k.cost) })),
+            } : null;
+          }).filter(Boolean);
+        }
+        // Draw the chips at the seats the search picked.
+        for (let si = 0; si < seats.length; si++) {
+          const spec = seats[si];
+          const p = points.find(pt => pt.id === spec.id);
+          if (!p) continue;
+          const b = nodeButtons[p.id];
+          const lw = spec.lw;
+          const lh = spec.lh;
+          const seat = chosenSeats[si] || spec.cands[0];
+          let tx = seat.x;
+          let ty = seat.y;
           // Last-resort guard: no label may sit on the fixed hub grab point,
           // even if an unusually wide chip exhausted every scored seat.
           if (hubPoint
@@ -1920,10 +2125,9 @@
             tx = dock.x;
             ty = dock.y;
           } else {
-            labelSeats[p.id] = { dx: tx - p.x, dy: ty - p.y };
+            labelSeats[p.id] = { dx: tx - p.x, dy: ty - p.y, dir: seat.key };
+            labelBoxes.push({x:tx,y:ty,right:tx+lw,bottom:ty+lh});
           }
-          labelSides[p.id] = (tx + lw/2) < w/2 - 10 ? -1 : (tx + lw/2) > w/2 + 10 ? 1 : 0;
-          labelBoxes.push({x:tx,y:ty,right:tx+lw,bottom:ty+lh});
           const outX = tx;
           const outY = ty;
           const ex = Math.max(outX, Math.min(outX+lw,p.x)), ey = Math.max(outY+6,Math.min(outY+lh-6,p.y));
@@ -1946,6 +2150,22 @@
           if (zi !== prevPos.zi) {
             b.style.zIndex = zi;
             prevPos.zi = zi;
+          }
+        }
+
+        // Keep each live trace glued under its own chip without re-flowing the
+        // chip itself (transform-only, same as the labels).
+        for (const roleId of Object.keys(traceEls)) {
+          const el = traceEls[roleId];
+          if (el.hidden) continue;
+          const pos = lastNodePos[roleId];
+          if (!pos || !Number.isFinite(pos.tx)) continue;
+          const ty = Math.round(pos.ty + (nodeSizes[roleId]?.h || 40) + 8);
+          const tx = Math.round(pos.tx);
+          if (el.dataset.tx !== String(tx) || el.dataset.ty !== String(ty)) {
+            el.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+            el.dataset.tx = String(tx);
+            el.dataset.ty = String(ty);
           }
         }
 
@@ -2064,12 +2284,35 @@
         };
       }
 
+      function roleStateWord(node, zh) {
+        const events = state?.events || [];
+        const id = node?.id;
+        if (node?.active) return zh ? '思考' : 'Thinking';
+        const dispatching = events.some(ev => ev && ev.source === id && ev.kind === 'dispatch' && ev.active);
+        if (dispatching) return zh ? '派单' : 'Dispatch';
+        const phase = (node?.task_progress || state?.task_scope?.progress || {}).phase;
+        if (phase === 'review') return zh ? '验收' : 'Review';
+        if (phase === 'done') return zh ? '完成' : 'Done';
+        if (phase === 'rework') return zh ? '返工' : 'Rework';
+        if (phase === 'execute' || phase === 'develop') return zh ? '开发' : 'Build';
+        return '';
+      }
+
       function capsuleHtml(node, zh) {
         const progress = node?.task_progress || (state?.task_scope?.active ? state.task_scope.progress : null);
         const view = capsuleView(node, progress, zh);
         if (taskView?.done && node?.id === 'executor') {
           view.text = zh ? '上次已完成' : 'Last done';
           view.title = zh ? '查看最近一次任务的进度记录' : 'View latest task history';
+        }
+        // One chip, several states: what this role is doing right now beats
+        // the static phase word (thinking > dispatch > review > build). The
+        // supervisor chip keeps its own review vocabulary instead.
+        const word = node?.id === 'advisor' ? '' : roleStateWord(node, zh);
+        if (word) {
+          const pct = /(\d+%)/.exec(view.text || '');
+          view.text = pct ? `${word} ${pct[1]}` : word;
+          view.title = `${word} · ${view.title || view.text}`;
         }
         const stateClass = `${view.idle ? ' is-idle' : ''}${view.active ? ' is-active' : ''}`;
         return `<span class="node-capsule ${esc(view.cls)}${stateClass}" data-task-capsule="1" title="${esc(view.title)}" aria-label="${esc(view.text)}"><i class="node-pulse" aria-hidden="true"></i>${esc(view.text)}</span>`;
@@ -2224,83 +2467,14 @@
       }
 
       function choose(id) {
+        // The quota/detail card was removed: it was mostly "unknown" plus a
+        // session counter that contradicted live dispatches. A click now opens
+        // this role's task progress popover.
         selected = id;
-        card.hidden = false;
-        renderDetail();
+        openTaskPopover(id, nodeButtons[id]);
         invalidate();
       }
 
-      function renderDetail() {
-        for (const [id, b] of Object.entries(nodeButtons)) {
-          b.setAttribute('aria-pressed', String(id === selected));
-        }
-        const n = state?.nodes?.find(item => item.id === selected);
-        const content = $('.orbit-card-content');
-        if (!n) {
-          content.textContent = t(offline ? 'orbitLost' : 'orbitWaiting');
-          return;
-        }
-        const lang = i18n.getLang();
-        const scoped = !!n.task_scoped;
-        const pct = typeof n.remaining_pct === 'number' ? `${n.remaining_pct.toFixed(1)}%` : t('unknown');
-        const burn = typeof n.burn_rate_pct_per_h === 'number' ? `${n.burn_rate_pct_per_h.toFixed(1)}%/h` : '—';
-        const eta = typeof n.eta_minutes === 'number' ? (n.eta_minutes >= 60 ? `${(n.eta_minutes / 60).toFixed(1)}h` : `${n.eta_minutes}m`) : '—';
-        const pKey = { normal: 'pressureNormal', warning: 'pressureWarning', critical: 'pressureCritical', idle: 'pressureIdle' }[n.pressure] || 'pressureUnknown';
-        const scopeLabel = lang === 'zh' ? (n.scope_label_zh || '仅本次任务') : (n.scope_label_en || 'This task only');
-        const quotaNote = scoped && (n.quota_note_zh || n.quota_note_en)
-          ? `<p class="empty-note quota-note">${esc(lang === 'zh' ? n.quota_note_zh : n.quota_note_en)}</p>`
-          : '';
-        const review = n.review_status === 'reviewed' && n.reviewed
-          ? (lang === 'zh' ? '已审核（有证据）' : 'Reviewed (evidence present)')
-          : (lang === 'zh' ? '待评审（仅分工，未调用审核）' : 'Pending review (assignment only; review not invoked)');
-        const reviewLine = scoped && n.id === 'advisor'
-          ? `<div class="orbit-review" data-review="${esc(n.reviewed && n.review_status === 'reviewed' ? 'reviewed' : 'pending')}">${esc((n.reviewers || ['Opus', 'Carbon']).join(' + '))} · ${esc(review)}</div>`
-          : '';
-        const taskProgress = n.task_progress || (state?.task_scope?.active ? state.task_scope.progress : null);
-        const progressLine = taskProgress
-          ? `<div class="orbit-task-detail" data-phase="${esc(taskProgress.phase || '')}">
-              <div><span>${esc(lang === 'zh' ? taskProgress.label_zh : taskProgress.label_en)}</span><b>${esc(String(taskProgress.pct ?? 0))}%</b></div>
-              <i><u style="width:${Math.max(0, Math.min(100, Number(taskProgress.pct) || 0))}%"></u></i>
-              <p>${esc(lang === 'zh' ? taskProgress.summary_zh : taskProgress.summary_en)}</p>
-            </div>`
-          : '';
-        const heading = scoped
-          ? esc([n.name, n.role_zh, n.provider].filter(Boolean).join(' · '))
-          : n.id === 'advisor' ? 'Advisors · Astra 6.3 + Opus 5.5' : esc([n.name, n.provider].filter(Boolean).join(' · '));
-        const subline = scoped
-          ? esc(`${scopeLabel} · ${lang === 'zh' ? n.role_zh : n.role_en}`)
-          : n.id === 'advisor' ? (lang === 'zh' ? '共同监督 · Astra 指挥 · 仅显示 Opus 配额' : 'Joint oversight · Astra leads · Opus quota only') : esc(lang === 'zh' ? n.role_zh : n.role_en);
-        const satsHtml = n.satellites?.length
-          ? `<ul>${n.satellites.map(s => `<li><strong>${esc(s.id)}</strong> · ${esc(s.label)}${s.review_status === 'pending' ? ` · ${t('supervisorPending')}` : ''}</li>`).join('')}</ul>`
-          : `<p class="empty-note">${t('orbitNoSat')}</p>`;
-
-        content.innerHTML = `
-          <div class="orbit-card-heading">
-            <h2>${heading}</h2>
-            <span class="pressure-tag" data-pressure="${esc(n.pressure)}">${t(pKey)}</span>
-            <small class="empty-note">${subline}</small>
-          </div>
-          <dl>
-            <div><dt>${t('remaining')}</dt><dd>${pct}</dd></div>
-            <div><dt>${t('burnRate')}</dt><dd>${burn}</dd></div>
-            <div><dt>${t('eta')}</dt><dd>${eta}</dd></div>
-            <div><dt>${t('satellites')}</dt><dd>${n.concurrent ?? 0}</dd></div>
-          </dl>
-          ${quotaNote}
-          ${reviewLine}
-          ${progressLine}
-          <div class="orbit-sats">
-            <h3>${t('orbitSatHeading')}</h3>
-            ${satsHtml}
-          </div>
-          ${options.standalone ? '' : `
-            <div class="orbit-actions">
-              <button type="button" data-filter-role="${esc(n.id)}">${t('orbitFilterTasks')}</button>
-              <button type="button" data-filter-role="">${t('orbitShowAll')}</button>
-            </div>
-          `}
-        `;
-      }
 
       function renderEvents() {
         const list = $('.orbit-events ol');
@@ -2332,7 +2506,8 @@
         const scope = state?.task_scope?.active ? state.task_scope : null;
         const scopeReview = scope?.supervisor_review || {};
         root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
-        $('[data-action="pause"]').textContent = t(paused ? 'orbitResume' : 'orbitPause');
+        const pauseBtn = $('[data-action="pause"]');
+        if (pauseBtn) pauseBtn.textContent = t(paused ? 'orbitResume' : 'orbitPause');
         demoBadge.hidden = !state?.is_demo;
         scopeBadge.hidden = !scope;
         scopeBadge.textContent = scope
@@ -2363,7 +2538,23 @@
           const nodeLabel = scoped
             ? (n?.name || {hub:'Hub',executor:'Executor',advisor:'Supervisors'}[id])
             : labels[id];
-          const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small>${scoped ? esc(model) : model}${satCount}</small>${progressHtml(n, zh)}`;
+          // Which task is the executor actually running? Show it on the chip
+          // instead of only the model/concurrency counter.
+          let taskLine = '';
+          if (id === 'executor') {
+            const tasks = Array.isArray(snapshotState?.tasks) ? snapshotState.tasks : [];
+            const runTaskId = snapshotState?.run_trace?.task_id
+              || (scope?.task_id || '');
+            const runTask = (runTaskId && tasks.find(t => t.task_id === runTaskId))
+              || tasks.find(t => t.owner === 'executor' && t.status === 'in_progress');
+            const taskName = runTask
+              ? (briefTitle(runTask.summary || runTask.title) || runTask.project || runTask.task_id || '')
+              : '';
+            if (taskName) {
+              taskLine = `<small class="node-task" title="${esc(taskName)}">▸ ${esc(taskName.slice(0, 20))}${taskName.length > 20 ? '…' : ''}</small>`;
+            }
+          }
+          const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small>${scoped ? esc(model) : model}${satCount}</small>${taskLine}${progressHtml(n, zh)}`;
           if (nextHtml !== lastButtonHtml[id]) {
             b.innerHTML = nextHtml;
             lastButtonHtml[id] = nextHtml;
@@ -2372,22 +2563,12 @@
         }
         if (labelsChanged) { measureNodeSizes(); dock = null; }
         renderTaskPopover();
-        renderDetail();
         renderEvents();
+        renderTraces();
         invalidate();
       }
 
-      $('.orbit-close').onclick = () => {
-        selected = null;
-        card.hidden = true;
-        renderDetail();
-        invalidate();
-      };
 
-      card.addEventListener('click', e => {
-        const btn = e.target.closest('[data-filter-role]');
-        if (btn) window.dispatchEvent(new CustomEvent('tribody-filter-role', { detail: btn.dataset.filterRole }));
-      });
 
       taskTabs.addEventListener('click', e => {
         const btn = e.target.closest('[data-task-pick]');
@@ -2442,14 +2623,8 @@
         invalidate();
       }
 
-      $('.orbit-tools').onclick = e => {
-        const act = e.target.closest('button')?.dataset.action;
-        if (!act) return;
-        if (act === 'reset') resetView();
-        if (act === 'in') { zoomTarget = Math.min(2.4, zoomTarget + 0.14); invalidate(); }
-        if (act === 'out') { zoomTarget = Math.max(0.6, zoomTarget - 0.14); invalidate(); }
-        if (act === 'pause') { paused = !paused; renderLabels(); invalidate(); }
-      };
+      // The bottom toolbar (reset / zoom / pause) was removed; the canvas keeps
+        // its wheel/drag interactions, so nothing here needs wiring.
 
       function beginPlanetDrag(id, e) {
         const m = motion[id];
@@ -2858,7 +3033,17 @@
         }
         if (planetMoving) dirty = true;
         if (dirty) {
-          draw();
+          try {
+            draw();
+          } catch (err) {
+            // A throw must never kill the animation loop: without the
+            // scheduled next tick the canvas would stay blank (the cleared
+            // frame is never repainted) until the page is reloaded.
+            if (!drawErrorLogged) {
+              drawErrorLogged = true;
+              console.error('orbit draw failed', err);
+            }
+          }
           dirty = false;
         }
         if (!paused || drag || planetMoving || zoomMoving
@@ -2929,6 +3114,7 @@
         update(orbitState, snapshot) {
           if (!orbitState) return;
           state = orbitState;
+          snapshotState = snapshot || null;
           taskView = window.TriBodyTaskView.render(snapshot, state);
           // The progress record is explicit-only: it opens from a label click
           // or the current-task "show progress" button. Auto-opening it hid

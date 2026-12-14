@@ -224,7 +224,21 @@ function parseAgyUsage(json) {
   return out;
 }
 
-function runAgyUsage({ command = process.env.AGY_BIN || 'agy', timeoutMs = 20000 } = {}) {
+// The official CLI installer drops agy.exe under %LOCALAPPDATA%\agy\bin and
+// only adds it to PATH for newly opened shells. Fall back to that absolute
+// location so the collector works right after installation.
+function defaultAgyBin() {
+  if (process.env.AGY_BIN) return process.env.AGY_BIN;
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    const local = path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe');
+    try {
+      if (fs.existsSync(local)) return local;
+    } catch {}
+  }
+  return 'agy';
+}
+
+function runAgyUsage({ command = defaultAgyBin(), timeoutMs = 20000 } = {}) {
   return new Promise((resolve, reject) => {
     execFile(
       command,

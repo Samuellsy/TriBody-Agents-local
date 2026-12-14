@@ -133,6 +133,7 @@ class TriBodyStore:
         source: str = "manual",
         eta_minutes: int | None = None,
         resets_at: str | None = None,
+        synced_at: str | None = None,
     ) -> dict[str, Any]:
         if role not in ROLE_IDS:
             raise ValueError(f"role must be one of {ROLE_IDS}")
@@ -149,7 +150,7 @@ class TriBodyStore:
                 "resets_at": resets_at or None,
                 "window_label": window_label,
                 "source": source,
-                "synced_at": utc_now(),
+                "synced_at": synced_at or utc_now(),
             }
             _atomic_write_json(self.quotas_path, data)
             return data[role]

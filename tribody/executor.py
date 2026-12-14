@@ -6,12 +6,15 @@ import json
 import os
 import shutil
 import subprocess
+import threading
+import time
 from .public_progress import bind_turn
 import uuid
 from pathlib import Path
 from typing import Any
 
 from .store import TriBodyStore, utc_now
+from .titles import title_from_brief
 from .task_scope import DIRECT_EXECUTOR, normalize_initiator
 from .verify import create_receipt, verify_receipt
 from .practical import record_cost_event, run_auto_verification, load_settings
@@ -47,6 +50,298 @@ def _truncate_bytes(text: str, max_bytes: int) -> str:
     if len(raw) <= max_bytes:
         return text
     return raw[-max_bytes:].decode("utf-8", errors="replace")
+
+
+def looks_like_event_stream(text: str) -> bool:
+    """True when an executor emitted newline-delimited `{"type": ...}` events."""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line:
+            return line.startswith('{"type"') or line.startswith('{"type":')
+    return False
+
+
+_PHASE_LABELS = {
+    "turn_start": "开始一轮",
+    "turn_end": "结束一轮",
+    "step_start": "开始一步",
+    "step_end": "完成一步",
+}
+
+
+def _tool_input_hint(input_obj: Any) -> str:
+    """One short, safe hint (path/command/pattern) from a tool call's input."""
+    if not isinstance(input_obj, dict):
+        return ""
+    for key in ("path", "file_path", "filePath", "file", "command", "cmd",
+                "pattern", "query", "url", "task", "prompt"):
+        value = input_obj.get(key)
+        if isinstance(value, str) and value.strip():
+            text = " ".join(value.split())
+            return f"{key}={text[:50]}{'…' if len(text) > 50 else ''}"
+    return ""
+
+
+def _thinking_label(text: str, limit: int = 140) -> str:
+    flat = " ".join(str(text or "").split())
+    return flat[:limit] + ("…" if len(flat) > limit else "")
+
+
+def parse_event_stream(text: str, limit: int = 400) -> list[dict[str, Any]]:
+    """Normalise a DSH `headless --json` stream into small trace entries."""
+    out: list[dict[str, Any]] = []
+    tool_names: dict[str, str] = {}
+    for raw in (text or "").splitlines():
+        raw = raw.strip()
+        if not raw.startswith("{"):
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        kind = str(obj.get("type") or "")
+        entry: dict[str, Any] = {"kind": kind}
+        if kind == "session":
+            entry["label"] = "会话建立"
+        elif kind == "status":
+            phase = str(obj.get("phase") or "")
+            entry["phase"] = phase
+            entry["label"] = _PHASE_LABELS.get(phase, phase or "状态")
+            if obj.get("turn"):
+                entry["turn"] = obj.get("turn")
+            if obj.get("step"):
+                entry["step"] = obj.get("step")
+            usage = obj.get("usage")
+            if isinstance(usage, dict) and usage.get("totalTokens"):
+                entry["tokens"] = usage.get("totalTokens")
+                entry["label"] = f"{entry['label']} · {int(usage['totalTokens'])} tok"
+        elif kind == "text":
+            body = str(obj.get("text") or "").strip()
+            if not body:
+                continue
+            entry["label"] = body[:240]
+            entry["text"] = body[:4000]
+        elif kind == "thinking":
+            body = str(obj.get("text") or "").strip()
+            if not body:
+                continue
+            entry["label"] = _thinking_label(body)
+            entry["text"] = body[:4000]
+        elif kind == "tool_call":
+            name = str(obj.get("tool") or obj.get("name") or obj.get("tool_name") or "tool")
+            call_id = str(obj.get("callId") or obj.get("call_id") or "")
+            if call_id:
+                tool_names[call_id] = name
+            hint = _tool_input_hint(obj.get("input"))
+            entry["tool"] = name
+            entry["label"] = f"调用 {name}" + (f" · {hint}" if hint else "")
+        elif kind == "tool_result":
+            call_id = str(obj.get("callId") or obj.get("call_id") or "")
+            name = tool_names.get(call_id) or str(obj.get("tool") or "工具")
+            failed = str(obj.get("status") or "").lower() == "error" or bool(obj.get("error"))
+            entry["tool"] = name
+            entry["status"] = "error" if failed else "completed"
+            result = " ".join(str(obj.get("result") or "").split())
+            entry["label"] = f"{name} {'失败' if failed else '完成'}"
+            if result:
+                entry["detail"] = result[:200]
+        elif kind == "tool":
+            name = str(obj.get("name") or obj.get("tool") or "tool")
+            entry["tool"] = name
+            entry["label"] = f"调用 {name}"
+        elif kind == "final":
+            entry["label"] = "完成"
+            entry["text"] = str(obj.get("text") or "")[:4000]
+        else:
+            entry["label"] = str(obj.get("text") or kind or "事件")[:240]
+        out.append(entry)
+    return out[-limit:]
+
+
+def render_event_stream(events: list[dict[str, Any]]) -> str:
+    lines = []
+    for ev in events:
+        label = ev.get("label") or ev.get("kind")
+        lines.append(f"- [{ev.get('kind')}] {label}")
+    return "\n".join(lines)
+
+
+def parse_event_line(raw: str) -> dict[str, Any] | None:
+    """Parse one NDJSON line into a trace entry, or None when it is not an event."""
+    raw = (raw or "").strip()
+    if not raw.startswith("{"):
+        return None
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict) or not obj.get("type"):
+        return None
+    entries = parse_event_stream(raw, limit=1)
+    return entries[0] if entries else None
+
+
+def open_events_file(events_path: Path, *, run_id: str, task_id: str, executor: str):
+    """Create the trace file with a metadata header and return the open handle."""
+    fh = events_path.open("w", encoding="utf-8")
+    fh.write(json.dumps({
+        "kind": "meta",
+        "run_id": run_id,
+        "task_id": task_id,
+        "executor": executor,
+        "at": utc_now(),
+    }, ensure_ascii=False) + "\n")
+    fh.flush()
+    return fh
+
+
+def latest_run_trace(data_dir: Path, limit: int = 14) -> dict[str, Any] | None:
+    """Newest run trace, suitable for the cockpit's live executor stream."""
+    runs_dir = data_dir / "runs"
+    try:
+        files = sorted(
+            runs_dir.glob("*.events.jsonl"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return None
+    if not files:
+        return None
+    path = files[0]
+    meta: dict[str, Any] = {}
+    events: list[dict[str, Any]] = []
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                if obj.get("kind") == "meta":
+                    meta = obj
+                else:
+                    events.append(obj)
+    except OSError:
+        return None
+    running = not _log_is_final(path)
+    return {
+        "run_id": meta.get("run_id") or path.stem.split(".")[0],
+        "task_id": meta.get("task_id") or "",
+        "executor": meta.get("executor") or "",
+        "started_at": meta.get("at") or "",
+        "age_seconds": max(0, int(time.time() - path.stat().st_mtime)),
+        "active": running,
+        "events": events[-limit:],
+    }
+
+
+def _log_is_final(events_path: Path) -> bool:
+    """A trace is finished once its sibling run log exists (written after exit)."""
+    name = events_path.name.replace(".events.jsonl", ".log")
+    return (events_path.parent / name).exists()
+
+
+def _write_events(runs_dir: Path, run_id: str, events: list[dict[str, Any]], *,
+                  task_id: str = "", executor: str = "") -> Path:
+    path = runs_dir / f"{run_id}.events.jsonl"
+    fh = open_events_file(path, run_id=run_id, task_id=task_id, executor=executor)
+    try:
+        for ev in events:
+            fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    finally:
+        fh.close()
+    return path
+
+
+def _render_run_log(events: list[dict[str, Any]], stderr_text: str) -> str:
+    if not events:
+        return f"--- STDERR ---\n{stderr_text}\n"
+    body = "--- EVENTS ---\n" + render_event_stream(events) + f"\n--- STDERR ---\n{stderr_text}\n"
+    final_text = next(
+        (str(ev.get("text") or "") for ev in reversed(events) if ev.get("kind") == "final"),
+        "",
+    )
+    if final_text:
+        body += f"\n--- FINAL ---\n{final_text}\n"
+    return body
+
+
+def _run_event_stream(run_argv: list[str], env: dict[str, str], workspace: Path, eff_timeout: int,
+                      events_path: Path, *, run_id: str, task_id: str, executor: str,
+                      stdin_text: str | None = None) -> tuple[int | None, list[dict[str, Any]], str, bool]:
+    """Run the executor while streaming its NDJSON events to disk as they arrive."""
+    events: list[dict[str, Any]] = []
+    stderr_chunks: list[str] = []
+    timed_out = False
+    fh = open_events_file(events_path, run_id=run_id, task_id=task_id, executor=executor)
+    proc = subprocess.Popen(
+        run_argv,
+        cwd=str(workspace),
+        env=env,
+        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+
+    def _drain_stderr() -> None:
+        try:
+            for line in proc.stderr:
+                stderr_chunks.append(line)
+        except (ValueError, OSError):
+            pass
+
+    def _kill() -> None:
+        nonlocal timed_out
+        timed_out = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    threading.Thread(target=_drain_stderr, daemon=True).start()
+    watchdog = threading.Timer(eff_timeout, _kill)
+    watchdog.start()
+    try:
+        if stdin_text is not None and proc.stdin is not None:
+            try:
+                proc.stdin.write(stdin_text)
+                proc.stdin.close()
+            except OSError:
+                pass
+        for line in proc.stdout:
+            entry = parse_event_line(line)
+            if entry is None:
+                if line.strip():
+                    stderr_chunks.append(line)
+                continue
+            events.append(entry)
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            fh.flush()
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            _kill()
+    finally:
+        watchdog.cancel()
+        fh.close()
+        try:
+            proc.stdout.close()
+        except (OSError, ValueError):
+            pass
+    return proc.returncode, events, "".join(stderr_chunks), timed_out
 
 
 def _codex_session_snapshot(store: TriBodyStore) -> dict[str, Any] | None:
@@ -177,6 +472,23 @@ def dispatch_to_executor(
         run_argv = [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", *run_argv]
     # Windows CreateProcess supports .cmd/.bat launchers without shell=True.
 
+    # DSH can stream newline-delimited run events. Ask for them from the real
+    # headless launcher so the cockpit can show what the executor is doing
+    # (turns, steps, tool calls) while it runs. The reported dry-run template
+    # argv stays untouched; only the spawned command gains the flag. A spec may
+    # pin the behaviour either way with "event_stream".
+    launcher_name = Path(str(argv[0])).name.lower()
+    launcher_streams = (
+        "dsh-headless" in launcher_name
+        or launcher_name in ("dsh", "dsh.exe", "dsh.cmd", "bin.js")
+    )
+    event_stream = bool(spec["event_stream"]) if "event_stream" in spec else launcher_streams
+    if launcher_streams and event_stream and "--json" not in run_argv:
+        insert_at = 1
+        while insert_at + 1 < len(run_argv) and run_argv[insert_at] in ("--patch", "--profile", "--from-default-profile"):
+            insert_at += 2
+        run_argv = [*run_argv[:insert_at], "--json", *run_argv[insert_at:]]
+
     run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
     runs_dir = store.data_dir / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
@@ -185,7 +497,7 @@ def dispatch_to_executor(
     # Ensure linked task exists if not provided
     if not task_id:
         task = store.create_task(
-            title=prompt.splitlines()[0][:80] or f"Dispatch {executor_name}",
+            title=title_from_brief(prompt, 80) or f"Dispatch {executor_name}",
             owner="executor",
             project=workspace.name,
             track="track2",
@@ -238,13 +550,13 @@ def dispatch_to_executor(
 
     # State 1: queued -> running
     states = ["queued", "running"]
-    store.upsert_session(run_id, role="executor", label=f"{executor_name}: {prompt.splitlines()[0][:48]}", status="running", task_id=task_id)
+    store.upsert_session(run_id, role="executor", label=f"{executor_name}: {title_from_brief(prompt, 48) or prompt.splitlines()[0][:48]}", status="running", task_id=task_id)
     store.record_dispatch(
         source="hub",
         target="executor",
         kind="dispatch",
         status="active",
-        summary=f"[{run_id}] {prompt.splitlines()[0][:90]}",
+        summary=f"[{run_id}] {title_from_brief(prompt, 90) or prompt.splitlines()[0][:90]}",
         task_id=task_id,
         initiator=canonical_initiator,
     )
@@ -286,24 +598,46 @@ def dispatch_to_executor(
     final_state = "failed"
     log_body = ""
     try:
-        run_kwargs: dict[str, Any] = {
-            "cwd": str(workspace),
-            "env": env,
-            "capture_output": True,
-            "text": True,
-            "encoding": "utf-8",
-            "errors": "replace",
-            "timeout": eff_timeout,
-        }
-        if stdin_prompt is not None:
-            run_kwargs["input"] = stdin_prompt
+        if event_stream:
+            returncode, events, stderr_text, timed_out = _run_event_stream(
+                run_argv,
+                env,
+                workspace,
+                eff_timeout,
+                runs_dir / f"{run_id}.events.jsonl",
+                run_id=run_id,
+                task_id=task_id,
+                executor=executor_name,
+                stdin_text=stdin_prompt,
+            )
         else:
-            run_kwargs["stdin"] = subprocess.DEVNULL
-        proc = subprocess.run(run_argv, **run_kwargs)
-        returncode = proc.returncode
-        combined = f"--- STDOUT ---\n{proc.stdout}\n--- STDERR ---\n{proc.stderr}\n"
+            run_kwargs: dict[str, Any] = {
+                "cwd": str(workspace),
+                "env": env,
+                "capture_output": True,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+                "timeout": eff_timeout,
+            }
+            if stdin_prompt is not None:
+                run_kwargs["input"] = stdin_prompt
+            else:
+                run_kwargs["stdin"] = subprocess.DEVNULL
+            proc = subprocess.run(run_argv, **run_kwargs)
+            returncode = proc.returncode
+            stderr_text = proc.stderr or ""
+            timed_out = False
+            events = []
+            if looks_like_event_stream(proc.stdout or ""):
+                events = parse_event_stream(proc.stdout or "")
+                _write_events(runs_dir, run_id, events, task_id=task_id, executor=executor_name)
+        combined = _render_run_log(events, stderr_text)
         log_body = _truncate_bytes(combined, max_log)
-        final_state = "done_unverified" if proc.returncode == 0 else "failed"
+        if timed_out:
+            final_state = "timeout"
+        else:
+            final_state = "done_unverified" if returncode == 0 else "failed"
     except OSError as exc:
         log_body = f"Failed to start executor: {exc}"
         final_state = "failed"

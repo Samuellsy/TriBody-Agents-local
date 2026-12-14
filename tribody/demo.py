@@ -140,18 +140,18 @@ def build_demo_snapshot(config: dict[str, Any], now_ts: float | None = None, lan
             "question": "用 iPad 在局域网纯监工时，默认打开哪个视图更顺手？" if is_zh else "Which view should open by default when monitoring from an iPad on LAN?",
             "options": (
                 [
-                    "全屏 3D 星盘 + 右侧实时额度环（/orbit）",
+                    "工作台内嵌 3D 星盘 + 右侧实时额度环",
                     "大页面三体监工台 + 任务队列（/）",
                     "紧凑悬浮小窗（/widget）",
                 ]
                 if is_zh
                 else [
-                    "Fullscreen 3D Orbit + live quota HUD (/orbit)",
+                    "Embedded 3D Orbit in the cockpit + live quota HUD",
                     "Full Cockpit dashboard with live task queue (/)",
                     "Compact floating HUD widget (/widget)",
                 ]
             ),
-            "recommended": "全屏 3D 星盘 + 右侧实时额度环（/orbit）" if is_zh else "Fullscreen 3D Orbit + live quota HUD (/orbit)",
+            "recommended": "工作台内嵌 3D 星盘 + 右侧实时额度环" if is_zh else "Embedded 3D Orbit in the cockpit + live quota HUD",
             "chosen": None,
             "status": "pending",
             "created_at": iso_now,

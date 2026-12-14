@@ -93,6 +93,9 @@ window.TriBodyTaskView = (() => {
     const origin = local(scope?.origin_zh, scope?.origin_en) ||
       ({codex:'Codex',antigravity:'Antigravity',neon:'Neon'})[task.initiator];
     const title = task.title || p.title || id;
+    // The list/card shows the one-line name; the raw brief stays one click away.
+    const summary = String(task.summary || '').trim() || title;
+    const briefExpanded = summary !== title;
     const executor = task.executor === 'dsh' || scope ? 'DeepSeek' : task.executor || (snapshot.codex_progress?.[id]?.length ? 'Codex' : '');
     const cost = report?.cost;
     const estimate = cost?.codex_session;
@@ -106,10 +109,14 @@ window.TriBodyTaskView = (() => {
     const alerts = report?.anomalies || snapshot.practical?.anomalies?.filter(a => a.task_id === id) || [];
     const choices = scope?.active_tasks || [];
     const html = `
-      ${choices.length>1 ? '<div class="current-task-switch">'+choices.map(t =>
-        `<button type="button" data-panel-choice="${esc(t.task_id)}" class="${t.task_id===id?'is-current':''}">${esc(t.title || t.task_id)}</button>`).join('')+'</div>':''}
-      <div class="task-byline">${esc([id,task.project,origin,executor].filter(Boolean).join(' · '))}</div>
-      <p class="current-task-title">${esc(title)}</p>
+      ${choices.length>1 ? '<div class="current-task-switch">'+choices.map(t => {
+        const raw = String(t.summary || t.title || t.task_id || '');
+        const label = raw.length > 14 ? raw.slice(0, 14) + '…' : raw;
+        return `<button type="button" data-panel-choice="${esc(t.task_id)}" class="${t.task_id===id?'is-current':''}" title="${esc(raw)}">${esc(label)}</button>`;
+      }).join('')+'</div>':''}
+      ${briefExpanded
+        ? `<details class="current-task-brief"><summary><p class="current-task-title">${esc(summary)}</p><small class="read-more">${local('展开原文','Show brief')}</small></summary><p class="current-task-original">${esc(title)}</p></details>`
+        : `<p class="current-task-title">${esc(title)}</p>`}
       <div class="current-progress"><div><span>${esc(phase)}</span><b>${done?'':local('预估 ','Est. ')}${pct}%</b></div><i><u style="width:${pct}%"></u></i></div>
       <h3 class="progress-heading">${local('阶段记录','Milestones')}
         ${rows.length > 3 ? `<button type="button" data-panel-history aria-expanded="${showAll}">${showAll ? local('收起','Collapse') : local('展开全部','Show all')+' ('+rows.length+')'}</button>` : ''}

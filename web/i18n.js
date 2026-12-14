@@ -7,7 +7,7 @@
 
   const dict = {
     en: {
-      brand: 'TriBody',
+      brand: 'Tribody Workbench',
       brandSub: 'Three-Body Agent Cockpit',
       heroKicker: 'THREE-BODY MULTI-AGENT ORCHESTRATION',
       heroTitle: 'See every handoff. Guard every token.',
@@ -228,7 +228,7 @@
       starterPrompt: `Install https://github.com/AFangTeam/TriBody-Agents on this machine. Read README.en.md, docs/AGENT_START.md, and docs/WORKFLOW_INTERVIEW.md first.\n\nIMPORTANT: Do NOT write my configuration or agent rules yet. Start with Phase 1 (Workflow Discovery Interview): ask me about the AI models/tools I actually use, my daily work types, my quota or context pain points, and what actions require my approval. Then analyze my answers using the five TriBody orchestration principles, propose a tailored setup, and only after I confirm, generate my local config, launch the Cockpit + 3D Orbit Web App, and run scripts/verify_setup.py.`,
     },
     zh: {
-      brand: 'TriBody 三体',
+      brand: 'Tribody三体工作台',
       brandSub: '多 Agent 协同监工台',
       heroKicker: '三体多 AGENT 协同中枢',
       heroTitle: '谁在传球、谁在烧油，扫一眼就知道。',

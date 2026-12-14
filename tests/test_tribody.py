@@ -696,7 +696,9 @@ if (-not $failed) { throw "Empty stubs must fail" }
         orbit_code = re.sub(r"/\*[\s\S]*?\*/|//[^\n]*", "", orbit_js)
         styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
         cockpit_js = (root / "web" / "cockpit.js").read_text(encoding="utf-8")
-        orbit_html = (root / "web" / "orbit.html").read_text(encoding="utf-8")
+        # The standalone /orbit page was removed; the cockpit hosts the orbit
+        # view inline, so the page-level assertions now read index.html.
+        orbit_html = (root / "web" / "index.html").read_text(encoding="utf-8")
         widget_js = (root / "web" / "widget.js").read_text(encoding="utf-8")
 
         # Never regress to per-segment evenodd stencil clipping or per-frame layout reads
@@ -711,8 +713,9 @@ if (-not $failed) { throw "Empty stubs must fail" }
         node_btn_block = styles_css[node_btn_start:styles_css.index("}", node_btn_start)]
         self.assertNotIn("backdrop-filter", node_btn_block)
 
-        # Pause background polling while tab is hidden
-        for src in (cockpit_js, orbit_html, widget_js):
+        # Pause background polling while tab is hidden. The standalone orbit page is
+        # gone, so the cockpit script is the one that owns the visibility hook.
+        for src in (cockpit_js, orbit_js, widget_js):
             self.assertIn("visibilitychange", src)
             self.assertIn("document.hidden", src)
 
@@ -788,13 +791,16 @@ if (-not $failed) { throw "Empty stubs must fail" }
         self.assertFalse(scope["supervisor_review"]["reviewed"])
         by_id = {n["id"]: n for n in orbit["nodes"]}
 
-        # The transient Codex-dispatch hub is Astra and must not borrow Neon quota.
+        # The hub keeps its own remaining balance for every dispatcher; only the
+        # model label changes (Astra for a Codex direct task).
         self.assertEqual(by_id["hub"]["provider"], "Astra")
         self.assertTrue(by_id["hub"]["task_scoped"])
-        self.assertIsNone(by_id["hub"]["remaining_pct"])
-        self.assertFalse(by_id["hub"]["quota_applicable"])
-        self.assertEqual(by_id["hub"]["source"], "task_scoped")
-        self.assertIsNone(by_id["executor"]["remaining_pct"])
+        self.assertEqual(by_id["hub"]["remaining_pct"], 88.0)
+        self.assertTrue(by_id["hub"]["quota_applicable"])
+        # The executor keeps its measured key-pool balance during a dispatch;
+        # it is the same route the DSH run uses.
+        self.assertEqual(by_id["executor"]["remaining_pct"], 66.0)
+        self.assertTrue(by_id["executor"]["quota_applicable"])
         self.assertEqual(by_id["executor"]["provider"], "DeepSeek")
         self.assertEqual(by_id["advisor"]["name"], "Supervisors")
         self.assertEqual(by_id["advisor"]["provider"], "Carbon + Opus")
@@ -1103,7 +1109,9 @@ if (-not $failed) { throw "Empty stubs must fail" }
         root = Path(__file__).resolve().parent.parent
         cockpit_js = (root / "web" / "cockpit.js").read_text(encoding="utf-8")
         orbit_js = (root / "web" / "orbit.js").read_text(encoding="utf-8")
-        orbit_html = (root / "web" / "orbit.html").read_text(encoding="utf-8")
+        # The standalone /orbit page was removed; the cockpit hosts the orbit
+        # view inline, so the page-level assertions now read index.html.
+        orbit_html = (root / "web" / "index.html").read_text(encoding="utf-8")
         index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
         self.assertIn("taskScopeBanner", index_html)
         self.assertIn("renderTaskScope", cockpit_js)

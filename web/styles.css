@@ -1743,24 +1743,6 @@ body.orbit-first .rail-brand-text {
 }
 body.orbit-first .rail-brand-text small { margin-top: 2px; font-size: 9px; font-weight: 400; color: #7fa6b6; }
 body.orbit-first .rail.is-open .rail-brand-text { display: flex; }
-body.orbit-first .rail-toggle {
-  position: absolute;
-  right: -9px;
-  top: 15px;
-  z-index: 3;
-  width: 19px;
-  height: 30px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(105, 181, 203, 0.32);
-  border-radius: 9px;
-  background: #0a2231;
-  color: #a9d8e6;
-}
-body.orbit-first .rail-toggle .rail-ico { width: 13px; height: 13px; transform: rotate(180deg); }
-body.orbit-first .rail.is-open .rail-toggle .rail-ico { transform: none; }
-body.orbit-first .rail-toggle:hover { color: #fff; border-color: rgba(34, 211, 238, 0.7); }
 body.orbit-first .rail-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 20px; }
 body.orbit-first .rail-status .status-pill { padding: 3px 7px; font-size: 10px; background: rgba(4, 20, 30, 0.55); }
 body.orbit-first .rail-status #readOnlyPill { display: none; }
@@ -2016,7 +1998,8 @@ body.orbit-first .rail:not(.is-open) [data-tip]:is(:hover,:focus-visible)::after
 /* Three 56px model cards. Only the clicked one opens, as an overlay. */
 body.orbit-first #quotaGrid {
   position: fixed;
-  top: var(--chrome-top);
+  bottom: 14px;
+  top: auto;
   left: calc(var(--rail-w) + 22px);
   right: calc(var(--dock-w) + 24px);
   width: auto;
@@ -2087,7 +2070,10 @@ body.orbit-first #quotaGrid .quota-card.is-open { z-index: 90; }
 body.orbit-first #quotaGrid .quota-card.is-open .quota-card-body {
   display: block;
   position: absolute;
-  top: calc(100% + 8px);
+  /* The cards are pinned to the bottom edge, so the detail panel has to open
+     upwards; anchoring it below the card pushed it off-screen. */
+  top: auto;
+  bottom: calc(100% + 8px);
   left: 0;
   width: min(360px, calc(100vw - 24px));
   max-height: min(54vh, 460px);
@@ -2096,8 +2082,13 @@ body.orbit-first #quotaGrid .quota-card.is-open .quota-card-body {
   border: 1px solid rgba(34, 211, 238, 0.32);
   border-radius: 14px;
   background: linear-gradient(150deg, rgba(8, 29, 42, 0.98), rgba(3, 15, 22, 0.98));
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
+  box-shadow: 0 -18px 60px rgba(0, 0, 0, 0.62);
   scrollbar-width: thin;
+  animation: quota-card-pop .12s ease-out;
+}
+@keyframes quota-card-pop {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 body.orbit-first #quotaGrid .quota-card.is-open .quota-card-body .quota-card-body { display: block; }
 body.orbit-first #quotaGrid .quota-card:nth-child(2).is-open .quota-card-body { left: 50%; transform: translateX(-50%); }
@@ -2332,7 +2323,6 @@ body.orbit-first.dock-collapsed .dock-toggle .rail-ico { transform: rotate(180de
 @media (max-width: 700px) {
   body.orbit-first { --rail-w: 52px; }
   body.orbit-first .rail { left: 8px; top: 8px; bottom: 8px; padding-inline: 6px; }
-  body.orbit-first .rail-toggle { right: -8px; }
   body.orbit-first #quotaGrid { left: calc(var(--rail-w) + 14px); right: 8px; gap: 5px; }
   body.orbit-first #quotaGrid .top-model-summary { padding: 6px 7px; gap: 0 4px; }
   body.orbit-first #quotaGrid .tms-name { font-size: 11px; }
@@ -2456,4 +2446,201 @@ body.orbit-first #orbitMount .orbit-close { top: 6px; right: 6px; }
     max-height: min(50vh, 420px);
     bottom: 64px;
   }
+}
+
+/* ---------------------------------------------------------------
+   Live executor trace, docked under the green Executor chip.
+   Fed by /api/state -> run_trace (DSH `headless --json` event stream).
+   --------------------------------------------------------------- */
+.orbit-trace {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: clamp(208px, 21vw, 272px);
+  padding: 8px 0 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(52, 211, 153, 0.26);
+  background: linear-gradient(180deg, rgba(6, 26, 24, 0.93), rgba(4, 16, 20, 0.9));
+  box-shadow: 0 18px 38px rgba(2, 10, 14, 0.55);
+  color: #cfe9e2;
+  font-size: 11.5px;
+  line-height: 1.45;
+  pointer-events: auto;
+  animation: traceIn 0.22s ease-out;
+}
+@keyframes traceIn { from { opacity: 0; } to { opacity: 1; } }
+.orbit-trace-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 6px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #8ff3c9;
+}
+.orbit-trace-head em {
+  margin-left: auto;
+  font-style: normal;
+  font-weight: 500;
+  font-size: 10px;
+  color: #7fa6b6;
+}
+.trace-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.15);
+}
+.trace-dot.is-live { animation: tracePulse 1.6s ease-in-out infinite; }
+@keyframes tracePulse { 50% { opacity: 0.55; } }
+.orbit-trace-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px;
+  max-height: 172px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.orbit-trace-item {
+  display: flex;
+  gap: 7px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  color: #9fc4bd;
+}
+.orbit-trace-item .trace-mark {
+  flex: 0 0 auto;
+  width: 3px;
+  border-radius: 2px;
+  background: rgba(52, 211, 153, 0.35);
+  margin-top: 3px;
+}
+.orbit-trace-item.is-text .trace-mark { background: #7dd3fc; }
+.orbit-trace-item.is-tool .trace-mark { background: #fbbf24; }
+.orbit-trace-item.is-done .trace-mark { background: #34d399; }
+.orbit-trace-item.is-last { background: rgba(52, 211, 153, 0.12); color: #e6fff8; }
+.trace-text {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+html[data-theme="light"] .orbit-trace {
+  border-color: rgba(5, 150, 105, 0.28);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(236, 253, 245, 0.94));
+  color: #0f3830;
+  box-shadow: 0 18px 38px rgba(15, 23, 42, 0.16);
+}
+html[data-theme="light"] .orbit-trace-head { color: #047857; }
+html[data-theme="light"] .orbit-trace-item { color: #33564f; }
+html[data-theme="light"] .orbit-trace-item.is-last { color: #062f27; background: rgba(16, 185, 129, 0.14); }
+
+/* One-line task name with the raw brief behind a disclosure. */
+.current-task-brief { margin: 0 0 9px; }
+.current-task-brief > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.current-task-brief > summary::-webkit-details-marker { display: none; }
+.current-task-brief > summary .current-task-title { flex: 1 1 auto; margin: 0; }
+.current-task-brief .read-more {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #7fd7c0;
+  white-space: nowrap;
+}
+.current-task-brief[open] .read-more::after { content: ' ▴'; }
+.current-task-brief:not([open]) .read-more::after { content: ' ▾'; }
+.current-task-original {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border-left: 2px solid rgba(52, 211, 153, 0.35);
+  border-radius: 0 6px 6px 0;
+  background: rgba(6, 26, 24, 0.55);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #b9d8d1;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Compact, visual current-task header: chips instead of prose paragraphs. */
+body.orbit-first .task-scope-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+}
+body.orbit-first .task-scope-banner .task-scope-chain { font-size: 10.5px; color: #9fd7e6; letter-spacing: 0.01em; }
+body.orbit-first .task-scope-banner .task-scope-task { font-size: 10.5px; color: #7fa6b6; }
+body.orbit-first .task-scope-banner .task-scope-state {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fbbf24;
+  font-size: 10px;
+  white-space: nowrap;
+}
+body.orbit-first .task-scope-banner .task-scope-state[data-state="ok"] {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #34d399;
+}
+.current-task-title,
+.current-task-brief > summary .current-task-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Task switch tabs stay one short line each; the full name lives in title. */
+.current-task-switch button {
+  max-width: 48%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+body.orbit-first .task-scope-banner { gap: 5px; }
+body.orbit-first .task-scope-banner .task-scope-chain { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.orbit-first .task-scope-banner .task-scope-state { margin-left: 0; }
+
+/* Long task chips: the executor progress underline should read as a real bar. */
+body.orbit-first .orbit-nodes button[data-node="executor"] { min-width: 196px; }
+body.orbit-first .orbit-nodes button[data-node="advisor"] { min-width: 188px; }
+/* Quota cards now live at the bottom; keep them clear of the rail and dock. */
+body.orbit-first #quotaGrid { bottom: 16px; }
+
+body.orbit-first #quotaGrid { bottom: 22px; }
+
+/* Executor chip: which task is running (task summary line). */
+body.orbit-first .orbit-nodes button[data-node="executor"] .node-task {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #9fe6d0;
+  font-size: 10px;
+  line-height: 1.35;
+}
+/* Trace panel: task context above the last steps. */
+.orbit-trace-task {
+  margin: -2px 10px 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  color: #bfe9ff;
+  font-size: 11px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

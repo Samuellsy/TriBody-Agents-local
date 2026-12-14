@@ -55,9 +55,11 @@ SOURCE_SPECS = {
         "supervisors": ("Carbon", "Opus"),
         "origin_zh": "Codex 直派",
         "origin_en": "Codex direct",
-        "hub_quota_applicable": False,
-        "hub_quota_note_zh": "本次 Codex 直派使用 Astra；不套用 Neon 额度",
-        "hub_quota_note_en": "This Codex dispatch uses Astra; Neon quota is not borrowed",
+        # Hub quota is per role, not per model: whichever model a dispatch
+        # uses, the hub's own remaining balance stays visible.
+        "hub_quota_applicable": True,
+        "hub_quota_note_zh": "Hub 额度独立；本次直派使用 Astra",
+        "hub_quota_note_en": "Hub quota is independent; this dispatch uses Astra",
         "advisor_quota_note_zh": "仅 Opus 配额；Carbon 未接入额度",
         "advisor_quota_note_en": "Opus quota only; Carbon quota is not connected",
     },
@@ -118,9 +120,12 @@ def scope_roles(initiator: Any) -> dict[str, dict[str, Any]]:
             "provider": "DeepSeek",
             "role_en": "Executor",
             "role_zh": "执行",
-            "quota_applicable": False,
-            "quota_note_en": "DeepSeek quota is not connected",
-            "quota_note_zh": "DeepSeek 额度未接入",
+            # Every direct DSH run takes the same key-pool route, so its
+            # balance is the executor's quota regardless of who dispatched.
+            "quota_applicable": True,
+            "quota_owner": "DeepSeek",
+            "quota_note_en": "DeepSeek quota comes from the key-pool balance",
+            "quota_note_zh": "DeepSeek 额度来自 key pool 余额",
         },
         "advisor": {
             "name": "Supervisors",

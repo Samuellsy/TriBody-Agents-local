@@ -51,12 +51,14 @@ def main(argv: list[str] | None = None) -> int:
     p_status.add_argument("--json", action="store_true", help="Output structured JSON")
 
     p_quota = sub.add_parser("quota", help="Update observed quota telemetry for a role")
-    p_quota.add_argument("role", choices=("hub", "executor", "advisor"))
-    p_quota.add_argument("--remaining", type=float, required=True, help="Remaining quota percentage (0-100)")
+    p_quota.add_argument("role", nargs="?", choices=("hub", "executor", "advisor"))
+    p_quota.add_argument("--remaining", type=float, default=None, help="Remaining quota percentage (0-100)")
     p_quota.add_argument("--burn", type=float, default=None, help="Estimated burn rate (pct/hour)")
     p_quota.add_argument("--window", default="5h window")
     p_quota.add_argument("--resets-at", default=None, help="ISO-8601 reset timestamp (optional)")
     p_quota.add_argument("--source", default="cli")
+    p_quota.add_argument("--sync", action="store_true",
+                         help="Refresh every role (real provider if configured, otherwise burn-rate estimate)")
 
     p_task = sub.add_parser("task", help="Create or update tasks")
     task_sub = p_task.add_subparsers(dest="task_cmd", required=True)
@@ -228,6 +230,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "quota":
+        if getattr(args, "sync", False):
+            from .quota_sync import sync_once
+
+            print(json.dumps(sync_once(store, store.get_config()), indent=2, ensure_ascii=False))
+            return 0
+        if not args.role or args.remaining is None:
+            print(json.dumps({"ok": False, "error": "role and --remaining are required unless --sync is used"}))
+            return 2
         out = store.set_quota(
             role=args.role,
             remaining_pct=args.remaining,

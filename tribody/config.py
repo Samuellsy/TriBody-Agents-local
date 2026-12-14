@@ -87,6 +87,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "max_satellites": 6,
         }
     },
+    # Periodic quota refresh: a real provider where one exists, otherwise decay
+    # the last measured percentage by the recorded burn rate (marked estimated).
+    "quota_sync": {
+        "enabled": True,
+        "interval_hours": 6,
+        "baselines": {},
+        "providers": {},
+    },
     "advisor_gates": {
         "window_seconds": 18000,
         "normal_limit": 3,

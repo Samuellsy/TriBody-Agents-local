@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -25,11 +26,13 @@ from .collectors import InboxCollector, collect_local_sessions_metadata
 from .codex_context import CodexContextCache
 from .config import _configure_console_utf8, load_config, repo_root, resolve_data_dir, save_config
 from .demo import build_demo_snapshot, build_demo_tokens
+from .executor import latest_run_trace
 from .orbit import project_orbit
 from .routing import evaluate_routing, reserve_advisor_gate
 from .public_progress import local_progress
 from .store import TriBodyStore, utc_now
 from .task_scope import derive_task_scope
+from .titles import summarize_task_title
 from .practical import (
     build_cost_report,
     derive_anomalies,
@@ -400,6 +403,10 @@ class TriBodyApp:
         )
         snap["task_scope"] = derive_task_scope(snap.get("tasks", []), selected_task_id=task_id)
         snap["orbit"] = project_orbit(snap)
+        # Live executor trace: what the model is doing right now (turns, steps,
+        # tool calls), so the cockpit can stream the process instead of only
+        # reporting the final receipt.
+        snap["run_trace"] = None if use_demo else latest_run_trace(self.store.data_dir)
         if local_client and not use_demo:
             snap["codex_progress"] = local_progress(self.store.data_dir, {t.get("task_id") for t in snap["tasks"]})
         return snap
@@ -413,6 +420,15 @@ class TriBodyApp:
             if key not in ("workspace", "checks", "verification_plan", "run_ids")
         }
         auto = out.get("auto_accept")
+        # A one-line name for lists/cards; the full brief stays in `title` so
+        # the UI can expand it on demand.
+        out["summary"] = summarize_task_title(out.get("title") or "")
+        if not out["summary"]:
+            # Legacy briefs stored the template row as the title; show project
+            # plus task id instead of an empty name.
+            project = str(out.get("project") or "").strip()
+            tid = str(out.get("task_id") or "").strip()
+            out["summary"] = " · ".join(part for part in (project, tid) if part) or "未命名任务"
         if isinstance(auto, dict):
             evidence = auto.get("evidence") if isinstance(auto.get("evidence"), dict) else {}
             out["auto_accept"] = {
@@ -599,7 +615,7 @@ class TriBodyApp:
         lan_enabled = self.listen_host in ("0.0.0.0", "::", "")
         ips = discover_lan_ips()
         urls = [f"http://{ip}:{self.listen_port}" for ip in ips] if lan_enabled else []
-        orbit_urls = [f"http://{ip}:{self.listen_port}/orbit" for ip in ips] if lan_enabled else []
+        orbit_urls = list(urls)
         return {
             "lan_enabled": lan_enabled,
             "read_only_lan": self.read_only_lan,
@@ -759,11 +775,18 @@ def make_handler(app: TriBodyApp) -> type[BaseHTTPRequestHandler]:
                 self._send_file(app.assets_dir / "tribody-icon.png")
                 return
 
+            if path in ("/orbit", "/embed/orbit"):
+                # The standalone 3D HUD page was removed: the cockpit already
+                # renders the orbit view inline. Keep old bookmarks working.
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
             routes = {
                 "/": "index.html",
                 "/index.html": "index.html",
-                "/orbit": "orbit.html",
-                "/embed/orbit": "orbit.html",
                 "/widget": "widget.html",
                 "/manifest.webmanifest": "manifest.webmanifest",
                 "/favicon.svg": "favicon.svg",
@@ -1029,6 +1052,40 @@ def tri_body_already_running(host: str, port: int, timeout: float = 0.8) -> bool
         return False
 
 
+def _start_quota_sync(app: TriBodyApp) -> None:
+    """Refresh quotas in the background: real provider if configured, else decay.
+
+    Runs once at startup and then every `quota_sync.interval_hours` (default 6h).
+    Between runs the percentage decays by the recorded burn rate and is labelled
+    `estimated`, so the UI never presents a guess as a measurement.
+    """
+    from .quota_sync import settings_of, sync_once
+
+    def loop() -> None:
+        while True:
+            interval = 6.0
+            try:
+                config = app.store.get_config()
+                settings = settings_of(config)
+                interval = float(settings.get("interval_hours") or 6.0)
+                sync_once(app.store, config)
+            except Exception:  # never let the scheduler die
+                pass
+            time.sleep(max(300.0, interval * 3600.0))
+
+    try:
+        if not settings_of(app.store.get_config()).get("enabled", True):
+            return
+    except Exception:
+        return
+    threading.Thread(target=loop, name="tribody-quota-sync", daemon=True).start()
+    try:
+        interval = float(settings_of(app.store.get_config()).get("interval_hours") or 6.0)
+        print(f"  Quota sync   : every {interval:g}h (measured where possible, estimated in between)", flush=True)
+    except Exception:
+        pass
+
+
 def run_server(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -1081,13 +1138,12 @@ def run_server(
         lan_note = " · LAN READ-ONLY" if (host in ("0.0.0.0", "::") and read_only_lan) else (" · LAN" if host in ("0.0.0.0", "::") else "")
         print(f"TriBody Cockpit [{mode_tag}{lan_note}] listening on http://{host}:{port}")
         print(f"  Full Cockpit : http://127.0.0.1:{port}/")
-        print(f"  3D Orbit HUD : http://127.0.0.1:{port}/orbit")
         print(f"  Mini Widget  : http://127.0.0.1:{port}/widget")
         if metrics_state == "started":
             print("  Model metrics: live collector started for this session")
         if host in ("0.0.0.0", "::"):
             for ip in discover_lan_ips():
-                print(f"  iPad / LAN   : http://{ip}:{port}/   (3D Orbit: http://{ip}:{port}/orbit)")
+                print(f"  iPad / LAN   : http://{ip}:{port}/")
         print(f"  Workspace    : {resolved}")
         if open_browser:
             # The socket is already listening, so the browser can load the page
@@ -1095,6 +1151,7 @@ def run_server(
             if not open_dashboard(host, port):
                 print("  Could not open a browser; open the URL above manually.")
         try:
+            _start_quota_sync(app)
             server.serve_forever()
         except KeyboardInterrupt:
             print("\nShutting down TriBody Cockpit.")

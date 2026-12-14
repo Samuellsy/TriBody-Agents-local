@@ -49,6 +49,170 @@
    - `bin/dsh-headless.cmd` 里 DSH 的安装路径
 5. `python -m tribody serve`，打开 http://127.0.0.1:8765/
 
+## 2026-12 换机到本机后的落地改动（DSH 执行链打通）
+
+上游方案没变：**Hub = Antigravity · Gemini 4 Neon，Executor = DeepSeek Harness 子 agent，Advisor = Antigravity · Claude Opus 5.5**。下面只是让 Executor 在本机真能跑。
+
+1. `bin/dsh-headless.cmd`（本机重写）
+   - 走 `node` + npm 全局包，路径全部取自环境变量：`%ProgramFiles%\nodejs\node.exe "%APPDATA%\npm\node_modules\@deepseek-ai\dsh\lib\bin.js" headless %*`
+   - 启动时 `call ..\data\dsh-env.cmd` 注入 `XTHK_API_KEY`（该文件被 `data/*` 忽略，不进 git）
+2. `data/dsh-env.cmd`（本机生成，**不提交**）
+   - 只含一行 `set "XTHK_API_KEY=..."`，取自 `~/.dsh/.credentials.yaml` 的 `refs.XTHK_API_KEY`
+3. `~/.dsh/profiles/headless/cordis.patch.yml`（DSH 侧，不在本仓库内；备份为 `cordis.patch.yml.bak-tribody`）
+   - 加 `llm-pi-ai` 的 `providers.xthk`（`baseURL: https://keypool.xthktech.cn/v1`，`apiKeyEnv: XTHK_API_KEY`）
+   - `agent-default-model` 从内置 `deepseek-official / deepseek-flash` 改为 `xthk / deepseek-v4.1-flash`，`reasoningEffort: high`
+   - 原因：headless profile 默认走内置 `deepseek-official` 路由，需要 `DEEPSEEK_API_KEY`；本机那把已失效（401）。桌面 GUI 本来就走 xthk 专属 keypool，headless 对齐后即可用同一套凭据。
+4. `scripts/serve_detached.py` + `serve-bg.cmd`（本机新增）
+   - `DETACHED_PROCESS` 方式拉起 `python -m tribody serve`，日志写 `logs/serve.log`；避免服务挂父控制台被 Ctrl+C 带死。
+5. `scripts/launch_gui.py` + `启动三体.cmd` + 桌面快捷方式（本机新增）
+   - `launch_gui.py`：端口探活 → 没起就 detached 拉起 → 等健康 → 打开浏览器，可重复双击；`--no-open` 只起服务不开浏览器。
+   - 桌面：`Tribody工作台.lnk`（目标直接是 `pythonw.exe` + `scripts/launch_gui.py`，图标 `%LOCALAPPDATA%\TriBody\tribody.ico`）、`三体 3D 星盘.url`（直达 `/orbit`）。
+   - **为什么要绕过 .cmd**：快捷方式直接指向 `启动三体.cmd` 时，Windows 会弹「打开文件 - 安全警告 / 无法验证发布者」，因为批处理没有数字签名。改成 `pythonw.exe` 后不再弹，也没有控制台窗口。
+   - **图标为什么放 `%LOCALAPPDATA%`**：`IconLocation` 指向仓库里的深层 D: 路径（127 字符）时 Shell 解析失败，退化成白纸图标；同一份 ico 放到 48 字符的短路径后立即正常。
+   - 开机自启：**故意不做**（用户要求"点开才启动"）。曾建过启动文件夹项 `TriBody工作台 后台服务.lnk`，2026-12-14 已删除；现在唯一入口是桌面快捷方式。
+   - 上游自带的 `bin/tribody-desktop.ps1` 走 `Start-Process`，在本机会撞上重复的 `NO_PROXY/no_proxy` 环境变量而报错，所以本机用 Python 版启动器。
+6. `bin/codex-exec.cmd`（本机新增）
+   - 解析 `%APPDATA%\npm\codex.cmd`，`data/config.json` 的 `executors.codex.command` 指向它（上游写死的是 `上一台机器的 codex.exe 绝对路径`，本机不存在）。
+
+### 与上游同步记录（2026-12-14）
+
+- `git merge --ff-only origin/main`：`1a723e4` → `42a9ce7`（+2 commits：Codex 监督层、orbit-first 监工台 + acceptance/supervision 引擎，79 文件 +24k 行）。
+- 本地改动先 `git stash -u` 再快进，`stash pop` 自动合并成功：`data/config.json`（保留本机执行器路径 + 上游新增 codex 模板）、`LOCAL-CHANGES.md`、`bin/dsh-headless.cmd`。
+- 同步后 `data/config.json` 里的 `executors.codex.command[0]` 原为 `上一台机器的 codex.exe 绝对路径`（无效），已改为本机包装器。
+
+### 本机验证记录
+
+- `python -m tribody dispatch --from hub --to executor --exec dsh --run --wait "…"`
+  → `ok: true, returncode: 0, state: done_unverified`，日志 `data/runs/RUN-C0BC9F99.log` 内容为 `OK`
+- 直接 `bin\dsh-headless.cmd "只回复两个大写字母：OK"` → `OK`
+- 同步后：`python -m unittest discover -s tests` **126 项 OK**；`scripts/verify_setup.py` 7/7 通过；`scripts/privacy_audit.py` **0 泄漏（87 文件）**
+- 双击 `启动三体.cmd` 冷启动实测：`TriBody: starting server ... → opening http://127.0.0.1:8765/`，服务健康
+
+## 2026-12-14 界面与「执行过程」增强（本机改动，未提交上游）
+
+1. **侧栏**（`web/cockpit.js`）
+   - 去掉 `railToggle` 的悬浮提示（原来会浮出「展开侧栏 / 收起侧栏」气泡），只保留 `aria-label` 供读屏。
+   - 侧栏展开后，点击 `#rail` 以外任意位置自动收起。
+2. **星盘轨道**（`web/orbit.js`）
+   - `mainOrbit` 半轴从 `2.56 × 0.88` 放宽到 `3.10 × 0.92`，Z 幅度 1.46 → 1.52，绿色 Executor 星球轨道明显变宽。
+3. **执行过程实时流**（`tribody/executor.py` + `tribody/server.py` + `web/orbit.js` + `web/styles.css`）
+   - 执行器改走 `dsh headless --json`，把 NDJSON 事件（会话建立 / 开始一轮 / 开始一步 / 模型文本 / 完成一步 · token / 结束一轮 / 完成）边跑边写入 `data/runs/<run_id>.events.jsonl`。
+   - 用 `Popen` 逐行读取并 flush，所以**运行中就能看到进度**，不是等跑完才出。
+   - `/api/state` 新增 `run_trace`（最新一次运行的最后 14 条事件，含 `active` 标记）。
+   - 前端在 Executor 标签正下方渲染「执行过程」面板，跟随标签移动，活动态有脉冲点。
+   - 面板只显示**最近 3 步**（`TRACE_STEPS = 3`）。
+   - 三个角色各有面板：Executor 显示模型事件流；Hub / Supervisors 显示各自的**派单 / 回执 / 请示**记录（`/api/state` 的 `orbit.events`，30 分钟内、最多 3 条）。中枢与监工的模型跑在 TriBody 之外，所以它们的"动作"用派单流水表示；没有近期动作时面板自动隐藏。
+   - 兼容性：`--json` 只对 `bin/dsh-headless.cmd` / `dsh` / `bin.js` 这类启动器注入，配置可用 `executors.dsh.event_stream: false` 关掉；`tests/test_direct_launcher.py` 已显式关掉以继续测旧传输路径。
+   - 新增 `tests/test_event_stream_trace.py` 覆盖事件解析与落盘（stub 执行器，无模型调用）。
+
+### 验证
+
+- `python -m unittest discover -s tests` → **132 项 OK**（原 130 + 新增 2）
+- `scripts/verify_setup.py` → 7/7；`scripts/privacy_audit.py` → PASSED（91 文件 0 泄漏）
+- 真实派单实测：运行中 `run_trace.active = true`，磁盘已有 3 条事件；结束后面板显示 7 条（含模型思考文本与 token 用量）
+
+## 品牌名改为「Tribody三体工作台」（2026-12-14）
+
+- `web/i18n.js`：`brand` 中文 → `Tribody三体工作台`，英文 → `Tribody Workbench`
+- `web/index.html` / `web/orbit.html` / `web/widget.html`：页面 `<title>` 与 iOS `apple-mobile-web-app-title` 同步
+- `web/manifest.webmanifest`：`name` = `Tribody三体工作台`，`short_name` = `Tribody工作台`（PWA 安装名）
+- 侧栏折叠态品牌字缩为 `Tribody`（展开后仍显示全名由 i18n 提供），桌面快捷方式同步改名为 `Tribody三体工作台.lnk`
+- 注意：`brand` 是 i18n 字典值，改这里会同时影响顶部标题与 PWA 名称，避免两处不一致
+
+## 2026-12-14 移除独立 3D 星盘页 + 重定义异常规则
+
+### 移除 /orbit 独立页
+
+- 删除 `web/orbit.html`（独立全屏星盘页）；星盘视图仍内嵌在监工台 `#orbitMount` 里。
+- 旧地址兼容：`/orbit`、`/embed/orbit` 返回 **302 → /**（书签不会 404）。
+- 同步清理入口：顶栏/小窗/命令面板里的「全屏 三体轨道」链接、`server.py` 路由与控制台提示、`verify_setup.py` 与 `verify_windows_e2e.py` 的路由断言、`demo.py` 的示例文案、桌面 `三体 3D 星盘.url`。
+- 注意：`scripts/verify_browser.py`（Playwright 验收脚本，本机未安装依赖）仍有 `/orbit` 用例，需要时再改。
+
+### 异常规则（`tribody/practical.py` `derive_anomalies`）
+
+只有下面 7 类算异常，其余一律正常：
+
+| kind | 触发条件 | 默认阈值 |
+|---|---|---|
+| `stalled` | 任务处于 **执行中** 且存在**活跃派单**，但超过阈值无新事件 | 30 分钟 |
+| `repeat_failure` | 同一失败签名重复出现 | ≥ 2 次 |
+| `rework` | 连续返工轮数 | ≥ 2 轮 |
+| `overtime` | **执行中**任务耗时超过预估倍数 | 2.0× |
+| `missing_receipt` | 执行已结束但没有回执/验收记录 | — |
+| `low_quota` | 角色剩余额度低于阈值 | < 15% |
+| `context_pressure` | 模型上下文占用接近窗口上限 | ≥ 85% |
+
+**明确不算异常**：`review`（等人工验收）、`blocked`（人为挂起）、`done`（已完成）、没有活跃派单的空闲任务、额度未知（unknown）。
+
+改动的核心是 `idle` → `stalled`：旧逻辑把「等验收 2752 分钟」也报成异常，新逻辑要求任务确实在执行且派单仍活跃，因此等验收不会再刷告警。测试同步改为 `test_waiting_for_review_is_not_an_anomaly` 与 `test_quiet_executor_without_live_dispatch_is_not_stalled`。
+
+## 2026-12-14 删掉无用详情卡 + 状态胶囊 + 过程面板改悬停
+
+- **删除节点详情卡**（点星球弹出的 `orbit-card`）：里面 6 个指标 4 个永远是「未知」，还有两段「等待采集器」空文案；更糟的是「活跃会话 0」与正在运行的派单矛盾。现在点击星球直接打开该角色的任务进度浮层。
+- **状态胶囊多状态**：`roleStateWord()` 按优先级给 Hub / Executor 的胶囊取词 —— 思考（有活跃会话）> 派单（有未回执派单）> 验收（待评审）> 返工 > 开发，保留进度百分比。Supervisors 保留原有「待命 / 待评审 / 已审核」词汇，不套用阶段词。
+- **过程面板改为悬停显示**：`hoverTrace` 状态 ＋ pointerenter/leave（220ms 延迟），鼠标移入星球或面板时出现，移开消失；默认舞台上不再常驻任何浮层。附加 `?trace=hub|executor|advisor` 可钉住某个面板（截图/演示用）。
+
+## 2026-12-14 任务名摘要 + 展开原文
+
+- 新增 `tribody/titles.py::summarize_task_title`：**本地规则摘要**（不调用模型、零成本）——切掉「用户原话 / 用户说 / the user said」之后的逐字稿，取第一句，超 26 字截断加省略号。
+- `server.public_task()` 输出新增 `summary` 字段；`title` 仍是完整原始需求。
+- `web/task-view.js`：当前任务面板显示 `summary`，长文本用 `<details>` 折叠，点「展开原文」看全文；任务切换按钮同样用 summary。
+- `web/cockpit.js`：最近任务列表、任务详情弹层标题、菜单栏弹层标题都改用 `summary || title`，完整原文放进 `title` 属性提供悬浮查看。
+- 覆盖测试 `tests/test_task_title.py`（5 条：去逐字稿、短标题不变、超长截断、空输入、英文标记）。
+
+## 2026-12-14 当前任务面板精简 + 图形化
+
+- scope 徽章从 3 行散文压成一行 chips：`来源标签 · Astra → DeepSeek → Carbon+Opus · 任务号 · 状态`，状态用带色描边的胶囊。
+- 删掉与徽章重复的 byline（任务号/项目/来源/执行者）。
+- 标题单行截断（`-webkit-line-clamp:1`），完整原文仍在「展开原文」里；任务切换标签同款截断并 `title` 悬浮全文。
+- 小标题去掉前导票号（`# 8788`），避免摘要以数字开头。
+- 消耗 / 耗时 / 返工 三格回到干净的两行式布局（试过的左侧彩条方案会重叠，已回退）。
+
+## 2026-12-14 星盘标签朝向分配（不再同向 · 上方卡片不向下展开）
+
+- 旧逻辑：三个标签各自按隐式座位序列挑位置，`advisor` 的 `up=+1` 会让上方角色优先向下展开，且没有“彼此朝向”的概念，三个标签可能同时朝右/朝下。
+- 新逻辑（`web/orbit.js` 标签座位块）：把朝向变成显式的 8 个方位（W/E/N/S/NW/NE/SW/SE），每个角色有自己的偏好顺序 —— Hub 偏左（W/NW/SW）、Executor 偏右（E/NE/SE）、Supervisors 偏上或侧上（N/NE/NW）；三个朝向一次性做 8³ 组合搜索，而不是逐个贪心。
+- 代价函数：天体圆重叠 + Hub 抓取孔 + 已预留的任务浮层 dock + 钳制到边缘的偏移 + 出安全区 + 偏离角色偏好；两标签重叠 +1400，同朝向（距离 < 300px 加重）最高 +640，同侧/同上下方向再叠加；位于画面上半部（`ly < 0.42h`）的天体，向下候选 +720，因此上方卡片只走侧向或朝上。
+- 防抖：记住每个标签上一帧的朝向，沿用可减 55 代价，避免公转时来回跳向。删除已无用的 `crowdSide/crowdSince` 与旧的 keep/free/pinned 分档搜索。
+- **拖拽期间冻结朝向**：`planetDrag` 非空时不再重新规划，直接沿用上一帧的三个朝向，标签只随天体贴合移动；松手后恢复规划。修复了拖拽时标签在两侧疯狂闪烁的问题（实测 2 秒拖拽换向次数从 hub 4 / executor 10 / advisor 8 降到 0，三个角色分别快拖 80 步也都是 0）。
+- **渲染循环防崩**：`tick()` 里的 `draw()` 包了 try/catch 并只记录一次错误。此前 `draw()` 一旦抛异常，`scheduleNext()` 不会执行，渲染循环永久停摆，画布停在清屏后的空帧状态（表现为白屏/空舞台）。
+- 拖拽性能实测：空闲与拖拽的帧间隔持平（约 22–23ms，软件渲染基线），无 long task、无空帧截图、无 JS 异常；开着任务浮层 dock 和 `?trace=` 面板拖拽同样 0 换向。
+- 实拍核对（1680×1050）：Supervisors 在星球右侧、Hub 在上方、Executor 在下方，三者朝向不同且都不压星球；连续 20 次采样（约 50 秒公转）三个朝向 20/20 全不同，标签最小间距 35px 不重叠；1280/1024/768 宽度同样三向分离。
+- 调试钩子：地址加 `?labels=1` 时把当前座位计划（含 8 个候选坐标与代价）写入 `window.__tribodySeats`，便于布局核对与截图。
+- 验证：`node --check web/orbit.js` pass；`python -m unittest discover -s tests` 149 OK；`python scripts/verify_setup.py` ok；`python scripts/privacy_audit.py` 94 files / 0 leaks。
+
+## 2026-12-14 底部额度卡：向上展开 + 鼠标悬停展示
+
+- 三张额度卡固定在页面底部（`#quotaGrid` `bottom: 14px`），但展开体原来是 `top: calc(100% + 8px)`，点开就朝下弹出、直接跑出视口（只能看到一条边）。
+- 改成 `top: auto; bottom: calc(100% + 8px)`，展开体从卡片上沿向上弹；阴影同步改为朝上，并加 120ms 的淡入。
+- 交互从「点击切换」改为**鼠标悬停展示**：`pointerover` 进入卡片即展开，`pointerout` 离开后延迟 180ms 收起；展开面板是卡片的子节点，180ms 足够指针跨过 8px 间隙进入面板，进入后悬停保持、可正常点「校准额度」等控件。键盘 `focusin/focusout` 同样可展开；触屏设备（`hover: none`）仍保留点按切换。
+- 实测（1680×1050）：悬停 Hub / Executor / Supervisors 三张卡，面板 top=571、bottom=868，卡片 top=875，均完整在视口内；指针跨间隙进入面板不消失，面板内点击不收起，移出 180ms 后收起。
+
+## 2026-12-14 额度自动读取（执行器 key pool）+ 卡片不再常显“无数据”
+
+- 之前三张卡常显“无数据”是三条链路叠加：①`quota_sync` 只支持 DeepSeek 官方余额且未配置 provider；②有活跃任务时 `task_scope` 把 executor 的 `quota_applicable` 标成 false（`tribody/task_scope.py` 与 `web/orbit.js` 各有一份），实测额度被清零；③前端 `decorateSnapshot` 只认可选的 `model-metrics.json` 采集器（本机无此接口），把 orbit 里已有的实测值覆盖成 null。
+- 新增 `openai_billing` provider（`tribody/quota_sync.py`）：读 OpenAI 兼容的 `/dashboard/billing/subscription`（hard_limit_usd）与 `/dashboard/billing/usage`（total_usage，单位美分），按“本月已用 / 上限”算剩余百分比。密钥只从环境变量或 `data/dsh-env.cmd` 解析（`api_key_env`），不写进 `config.json`。
+- `data/config.json` 为 executor 配置：`https://keypool.xthktech.cn/v1` + `XTHK_API_KEY`，同步间隔 1h。实测返回 `remaining_pct=94.2`（本月已用 $58,295 / 上限 $1,000,000）。
+- `sync_once` 修正：角色已配置 provider 但还没有读数时首轮立即拉取，不再被 seed 的 `synced_at` 拖到 6 小时后。
+- 任务态规则修正：`task_scope.py` 中 executor 改为 `quota_applicable: true`（直派 DSH 每次走的都是同一个 key pool，额度本就属于执行器），hub 也改为 `quota_applicable: true`（额度按角色独立，不因派单来源换模型而清空）；`web/orbit.js` 移除硬编码的 executor / codex-hub 清零逻辑，统一按 `quota_applicable` 判断。Codex 直派时 Hub 卡片显示 Astra 的窗口，日常态显示 Neon。
+- 前端 `decorateSnapshot` 增加回退：`model-metrics.json` 采集器没有读数时，使用 orbit 快照里已测到的 `remaining_pct`；窗口类型新增 `balance`（显示“账户余额/Balance”）。Hub / Supervisors 只在采集器与校准都没有数据时才提示“Antigravity 未提供额度接口；可手动校准”。
+- **接入 Antigravity CLI（agy）**：用官方 Windows 安装脚本（`https://antigravity.google/cli/install.ps1`，SHA512 校验）安装到 `%LOCALAPPDATA%\agy\bin\agy.exe`；`agy usage --json` 已登录，返回 Gemini 与 Claude/GPT 两组 5h / 周窗口。
+- **启用 model-metrics 采集器**：创建 `data/dsh-headless.local.yml`（内容 `[]`，本地忽略）满足采集器的本地闸门，并在 `scripts/model_metrics.cjs` 增加 `%LOCALAPPDATA%\agy\bin\agy.exe` 兜底路径（不再依赖新 shell 的 PATH，仍可用 `AGY_BIN` 覆盖）。服务启动日志出现 `Model metrics: live collector started for this session`，约每 5 分钟刷新一次 `agy usage`。
+- 结果：三张卡都有真实额度 —— Hub `5h 43% / 周 20%`（Codex 直派态显示 Astra 窗口；日常态为 Neon `5h 61.6% / 周 90.3%`）、Executor `余额 94.2%`、Supervisors `5h 61.6% / 周 90.3%`（Carbon/Gemini 共享窗口；选 Opus 时为 `5h 100% / 周 95.7%`）。
+
+- **监工组合跟随 Hub 模型**：Hub 选 Neon 时监工为 Astra + Opus，选 Astra 时为 Carbon + Opus（Opus 始终是 Claude 侧）。`web/model-usage.js` 的 advisor 候选改为按 Hub 当前选择动态生成，不再只按派单来源写死；顶部链路徽章和星盘标签同步显示（例如 `Neon → DeepSeek → Astra + Opus`）。
+- 验证：`node --check` 三个前端文件 + `scripts/model_metrics.cjs` 通过；`python -m unittest discover -s tests` 153 OK；`verify_setup.py` ok；`privacy_audit.py` 95 files / 0 leaks；`python -m tribody quota --sync` 输出 executor measured；`GET /model-metrics.json` 200 且包含 neon/carbon/opus/astra 的 5h + 周窗口。
+
+## 2026-12-14 执行过程可读性：任务名 + 工具事件
+
+- **Executor 卡片**多一行任务摘要（`▸ 新单 V1.8 首轮…`）：优先取 `run_trace.task_id` 对应的任务，其次取正在执行的 executor 任务；不再只有 `DeepSeek · 并发数`。
+- **执行过程面板**：标题显示任务号（如 `T-2498F2 · 运行中`），下方加一行任务摘要；过滤掉 `session`、`开始一步`、`开始一轮` 这类无信息事件，只保留 thinking / 文本 / 工具调用与结果 / 完成一步。
+- **事件归一化补全**（`tribody/executor.py::parse_event_stream`）：DSH 的 `tool_call` 保留工具名和 `path=/command=/pattern=` 等输入提示 → `调用 read_file · path=web/orbit.js`；`tool_result` 按 `callId` 回填工具名 → `read_file 完成` / `read_file 失败`；`thinking` 保留截断后的推理文本；工具结果摘要放在 `detail` 作为悬浮提示。
+- **任务名取错根因**：Antigravity 简报首行是模板表头 `任务 / 轮次 / 执行者 / 工作目录：`，而 `dispatch_to_executor` 直接拿 `prompt` 第一行当任务名，导致任务标题、派单摘要、Hub 面板全是这行表头。新增 `tribody/titles.py::title_from_brief`：跳过模板行，优先取 `任务编号：` / `任务：` / `任务目标：` 等字段，其次取第一个普通行；任务创建、会话标签、派单摘要统一改用它。`summarize_task_title` 遇到纯模板行返回空，`public_task` 回退为 `项目 · 任务号`。
+- 前端 `orbit.js` 新增 `briefTitle()`：遗留任务的模板式标题在 Executor 卡片、Hub / 监工面板中回退为任务名（或 `project · taskId`），不再显示表头。Hub / 监工面板在最近 30 分钟没有事件时回退显示最近 3 条历史记录（标题带原始时间），不再移入即空白。
+- 回填了当前两单：`T-6868A1` → `V1.9-R2（Batch 0 + Batch 1：…）`（取自其简报的「任务编号」）；`T-2498F2` → `AI 教研审校第二批开发（…）`（取自其简报的「任务」）。
+- 验证：新增 `test_tool_and_thinking_events_are_human_readable` 与 3 条 `title_from_brief` 测试；`node --check web/orbit.js` 通过；158 tests OK；`verify_setup.py` ok；`privacy_audit.py` 95 files / 0 leaks。当前正在跑的任务由旧进程解析，标签仍是 `tool_call/tool_result`；服务在任务结束、空闲后已安排自动重启，后续任务生效。
+
 ## 注意
 
 - `data/` 里除 `config.json` 外都是本机遥测（额度、会话、派单事件），**不要跨机器同步**，旧数字会被当成当前值。

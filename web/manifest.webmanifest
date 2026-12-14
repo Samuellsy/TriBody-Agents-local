@@ -1,6 +1,6 @@
 {
-  "name": "TriBody 三体 Agent 监工台",
-  "short_name": "三体监工台",
+  "name": "Tribody三体工作台",
+  "short_name": "Tribody工作台",
   "description": "免系统权限的三体多 Agent 协同网页监工台与 三体轨道视觉系统。",
   "start_url": "/",
   "display": "standalone",
