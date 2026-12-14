@@ -235,3 +235,10 @@
 
 阶段进度来自真实任务阶段与公开事件：接单 5 / 分析 15 / 开发 30–65 / 自测 65–85 / 待验收 85–99，验收完成才 100；返工为橙色并可回退。上报公开阶段结论：
 `python -m tribody task update T-XXXXXX --stage review --report "自测通过，等待验收"`。
+
+
+## 2026-12-14 超时真正终止进程树（Windows）
+
+- 现象：`bin\dsh-headless.cmd` 是 cmd 外壳，watchdog 只 `proc.kill()` 了 cmd.exe，真正的 dsh node 子进程继续运行并保持 stdout 管道，导致 `timeout_seconds`（默认 900s）实际失效、任务长时间停在 in_progress。
+- 修复：Windows 下 watchdog 改用 `taskkill /T /F /PID <pid>` 终止整棵进程树；POSIX 仍用 `proc.kill()`。
+- 回归：新增 `test_timeout_stops_a_long_event_stream_run`（60s 睡眠桩 + 2s 超时，实测约 3s 内结束）；159 tests OK，privacy 95/0。

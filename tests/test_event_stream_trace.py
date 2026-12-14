@@ -8,6 +8,7 @@ through `latest_run_trace` for the cockpit panel under the Executor chip.
 import json
 import shutil
 import sys
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -79,6 +80,39 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(events[4]["label"], "run_shell 失败")
         self.assertEqual(events[4]["status"], "error")
         self.assertIn("boom", events[4].get("detail", ""))
+
+    def test_timeout_stops_a_long_event_stream_run(self):
+        slow = self.root / "slow_events.py"
+        slow.write_text(
+            "import json, time\n"
+            "print(json.dumps({'type': 'session', 'sessionId': 's'}), flush=True)\n"
+            "time.sleep(60)\n",
+            encoding="utf-8",
+        )
+        store = TriBodyStore(self.root)
+        cfg = {
+            "executors": {
+                "dsh": {
+                    "command": [sys.executable, str(slow)],
+                    "event_stream": True,
+                    "timeout_seconds": 2,
+                }
+            }
+        }
+        from unittest.mock import patch
+
+        started = time.monotonic()
+        with patch.object(store, "get_config", return_value=cfg):
+            result = dispatch_to_executor(
+                store, "dsh", "长任务", self.root, execute=True, wait=True
+            )
+        elapsed = time.monotonic() - started
+
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result["state"], "timeout")
+        # The stub would sleep for 60s; the watchdog must end it promptly even
+        # when the launcher is wrapped (Windows process-tree kill).
+        self.assertLess(elapsed, 30, f"timeout did not stop the run: {elapsed:.1f}s")
 
     def test_dispatch_streams_events_and_exposes_trace(self):
         store = TriBodyStore(self.root)

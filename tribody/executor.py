@@ -307,7 +307,19 @@ def _run_event_stream(run_argv: list[str], env: dict[str, str], workspace: Path,
         nonlocal timed_out
         timed_out = True
         try:
-            proc.kill()
+            if os.name == "nt":
+                # The launcher is usually a .cmd wrapper: proc.kill() only ends
+                # cmd.exe, while the dsh node child keeps running and holds the
+                # stdout pipe open, so the timeout would never actually stop
+                # the work. Kill the whole process tree instead.
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            else:
+                proc.kill()
         except OSError:
             pass
 
