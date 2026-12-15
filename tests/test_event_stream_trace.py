@@ -13,7 +13,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from tribody.executor import dispatch_to_executor, latest_run_trace, parse_event_stream
+from tribody.executor import dispatch_to_executor, latest_run_trace, parse_event_line, parse_event_stream
 from tribody.store import TriBodyStore
 
 _TMP_ROOT = Path(__file__).resolve().parent.parent / ".tmp-tests"
@@ -72,14 +72,28 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(events[0]["kind"], "thinking")
         self.assertIn("route table", events[0]["label"])
         self.assertEqual(events[1]["kind"], "tool_call")
-        self.assertIn("read_file", events[1]["label"])
+        self.assertIn("读取文件", events[1]["label"])
         self.assertIn("web/orbit.js", events[1]["label"])
-        self.assertEqual(events[2]["label"], "read_file 完成")
-        self.assertIn("run_shell", events[3]["label"])
+        self.assertEqual(events[2]["label"], "读取文件 完成")
+        self.assertIn("运行命令", events[3]["label"])
         self.assertIn("npm test", events[3]["label"])
-        self.assertEqual(events[4]["label"], "run_shell 失败")
+        self.assertEqual(events[4]["label"], "运行命令 失败")
         self.assertEqual(events[4]["status"], "error")
         self.assertIn("boom", events[4].get("detail", ""))
+
+    def test_tool_name_carries_across_streamed_lines(self) -> None:
+        names: dict[str, str] = {}
+        first = parse_event_line(
+            '{"type": "tool_call", "callId": "c9", "tool": "edit", "input": {"path": "src/a.js"}}',
+            names,
+        )
+        second = parse_event_line(
+            '{"type": "tool_result", "callId": "c9", "status": "completed", "result": "ok"}',
+            names,
+        )
+        self.assertIn("修改文件", first["label"])
+        self.assertIn("src/a.js", first["label"])
+        self.assertEqual(second["label"], "修改文件 完成")
 
     def test_timeout_stops_a_long_event_stream_run(self):
         slow = self.root / "slow_events.py"

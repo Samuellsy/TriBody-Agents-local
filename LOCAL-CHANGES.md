@@ -266,3 +266,14 @@
 - Hub 面板：顶部显示模型来源（`Neon · gemini-…` / `Astra · Codex`），阶段消息为 `思考/焦点/进展 · 文本`，保留 1 条按任务的派单/回执汇总；状态文案 `思考中/空闲`；无消息时退回原行为。
 - 本机创建了 `data/codex-progress/` 以启用 Codex turn 绑定（opt-in）。
 - 测试：`tests/test_hub_trace.py` 6 条；167 tests OK；verify ok；privacy 95/0；真实数据验证 Neon `T-B91ED4` 的 thinking/focus 匹配正确。
+
+
+## 2026-12-15 面板自动展示 + 执行器动作可读化
+
+- 面板自动展示：无 hover/pin 时，`hub`/`executor`/`advisor` 中 `active` 的角色面板自动钉在芯片下方（Hub 思考中、Executor 运行中），不再必须鼠标移入；hover/pin 仍优先。
+- 执行器动作字段：
+  - 工具名映射为中文动作（`read→读取文件`、`edit→修改文件`、`pwsh→运行命令`、`grep→搜索内容`、`write→写入文件`、`todo_write→更新计划` 等），tool_call 显示 `调用读取文件 · path=...`，tool_result 显示 `读取文件 完成/失败`。
+  - 流式解析跨行保留 `callId→工具名`（`parse_event_line` 接收共享 map），修复 tool_result 只显示“工具 完成”。
+  - 状态标签带序号：`开始第 N 步`、`第 N 步完成 · x tok`、`开始第 N 轮`、`本轮结束`；final 标为 `交付完成`。
+  - 面板优先展示最近 12 条事件中的 thinking/工具/回复/交付，不再被 `完成一步/结束一轮` 占满；显示前缀 `思考 · / 回复 · / 交付完成 ·`，`latest_run_trace` 上限 14→30。
+- 测试：更新 `test_event_stream_trace.py`（中文动作标签、跨行工具名）；167 tests OK；privacy 97/0。

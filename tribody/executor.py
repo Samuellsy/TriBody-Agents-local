@@ -63,10 +63,38 @@ def looks_like_event_stream(text: str) -> bool:
 
 _PHASE_LABELS = {
     "turn_start": "开始一轮",
-    "turn_end": "结束一轮",
+    "turn_end": "本轮结束",
     "step_start": "开始一步",
     "step_end": "完成一步",
 }
+
+# Human words for the tools DSH actually exposes in its event stream.
+_TOOL_ACTIONS = {
+    "read": "读取文件",
+    "read_file": "读取文件",
+    "write": "写入文件",
+    "write_file": "写入文件",
+    "edit": "修改文件",
+    "edit_file": "修改文件",
+    "apply_patch": "修改文件",
+    "pwsh": "运行命令",
+    "powershell": "运行命令",
+    "bash": "运行命令",
+    "shell": "运行命令",
+    "run_shell": "运行命令",
+    "grep": "搜索内容",
+    "glob": "查找文件",
+    "list": "查看目录",
+    "todo_write": "更新计划",
+    "job_output": "查看后台任务",
+    "web_search": "搜索网页",
+    "web_fetch": "读取网页",
+}
+
+
+def _tool_action(name: Any) -> str:
+    raw = str(name or "").strip()
+    return _TOOL_ACTIONS.get(raw.lower(), raw or "工具")
 
 
 def _tool_input_hint(input_obj: Any) -> str:
@@ -87,10 +115,16 @@ def _thinking_label(text: str, limit: int = 140) -> str:
     return flat[:limit] + ("…" if len(flat) > limit else "")
 
 
-def parse_event_stream(text: str, limit: int = 400) -> list[dict[str, Any]]:
-    """Normalise a DSH `headless --json` stream into small trace entries."""
+def parse_event_stream(text: str, limit: int = 400,
+                       tool_names: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Normalise a DSH `headless --json` stream into small trace entries.
+
+    ``tool_names`` lets a streaming caller carry call-id -> tool name across
+    lines, so a ``tool_result`` can be labelled with the tool that produced it.
+    """
     out: list[dict[str, Any]] = []
-    tool_names: dict[str, str] = {}
+    if tool_names is None:
+        tool_names = {}
     for raw in (text or "").splitlines():
         raw = raw.strip()
         if not raw.startswith("{"):
@@ -109,10 +143,18 @@ def parse_event_stream(text: str, limit: int = 400) -> list[dict[str, Any]]:
             phase = str(obj.get("phase") or "")
             entry["phase"] = phase
             entry["label"] = _PHASE_LABELS.get(phase, phase or "状态")
-            if obj.get("turn"):
-                entry["turn"] = obj.get("turn")
-            if obj.get("step"):
-                entry["step"] = obj.get("step")
+            turn_no = obj.get("turn")
+            step_no = obj.get("step")
+            if turn_no:
+                entry["turn"] = turn_no
+            if step_no:
+                entry["step"] = step_no
+            if phase == "turn_start" and turn_no:
+                entry["label"] = f"开始第 {turn_no} 轮"
+            elif phase == "step_start" and step_no:
+                entry["label"] = f"开始第 {step_no} 步"
+            elif phase == "step_end" and step_no:
+                entry["label"] = f"第 {step_no} 步完成"
             usage = obj.get("usage")
             if isinstance(usage, dict) and usage.get("totalTokens"):
                 entry["tokens"] = usage.get("totalTokens")
@@ -136,7 +178,8 @@ def parse_event_stream(text: str, limit: int = 400) -> list[dict[str, Any]]:
                 tool_names[call_id] = name
             hint = _tool_input_hint(obj.get("input"))
             entry["tool"] = name
-            entry["label"] = f"调用 {name}" + (f" · {hint}" if hint else "")
+            action = _tool_action(name)
+            entry["label"] = f"调用{action}" + (f" · {hint}" if hint else "")
         elif kind == "tool_result":
             call_id = str(obj.get("callId") or obj.get("call_id") or "")
             name = tool_names.get(call_id) or str(obj.get("tool") or "工具")
@@ -144,15 +187,15 @@ def parse_event_stream(text: str, limit: int = 400) -> list[dict[str, Any]]:
             entry["tool"] = name
             entry["status"] = "error" if failed else "completed"
             result = " ".join(str(obj.get("result") or "").split())
-            entry["label"] = f"{name} {'失败' if failed else '完成'}"
+            entry["label"] = f"{_tool_action(name)} {'失败' if failed else '完成'}"
             if result:
                 entry["detail"] = result[:200]
         elif kind == "tool":
             name = str(obj.get("name") or obj.get("tool") or "tool")
             entry["tool"] = name
-            entry["label"] = f"调用 {name}"
+            entry["label"] = f"调用{_tool_action(name)}"
         elif kind == "final":
-            entry["label"] = "完成"
+            entry["label"] = "交付完成"
             entry["text"] = str(obj.get("text") or "")[:4000]
         else:
             entry["label"] = str(obj.get("text") or kind or "事件")[:240]
@@ -168,7 +211,7 @@ def render_event_stream(events: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def parse_event_line(raw: str) -> dict[str, Any] | None:
+def parse_event_line(raw: str, tool_names: dict[str, str] | None = None) -> dict[str, Any] | None:
     """Parse one NDJSON line into a trace entry, or None when it is not an event."""
     raw = (raw or "").strip()
     if not raw.startswith("{"):
@@ -179,7 +222,7 @@ def parse_event_line(raw: str) -> dict[str, Any] | None:
         return None
     if not isinstance(obj, dict) or not obj.get("type"):
         return None
-    entries = parse_event_stream(raw, limit=1)
+    entries = parse_event_stream(raw, limit=1, tool_names=tool_names)
     return entries[0] if entries else None
 
 
@@ -197,7 +240,7 @@ def open_events_file(events_path: Path, *, run_id: str, task_id: str, executor: 
     return fh
 
 
-def latest_run_trace(data_dir: Path, limit: int = 14) -> dict[str, Any] | None:
+def latest_run_trace(data_dir: Path, limit: int = 30) -> dict[str, Any] | None:
     """Newest run trace, suitable for the cockpit's live executor stream."""
     runs_dir = data_dir / "runs"
     try:
@@ -333,8 +376,9 @@ def _run_event_stream(run_argv: list[str], env: dict[str, str], workspace: Path,
                 proc.stdin.close()
             except OSError:
                 pass
+        tool_names: dict[str, str] = {}
         for line in proc.stdout:
-            entry = parse_event_line(line)
+            entry = parse_event_line(line, tool_names)
             if entry is None:
                 if line.strip():
                     stderr_chunks.append(line)

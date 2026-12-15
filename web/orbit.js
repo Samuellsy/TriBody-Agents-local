@@ -686,10 +686,33 @@
           // prefer what the agent is actually doing (thinking, tools, text).
           const visible = events.filter(ev => {
             if (ev.kind === 'session') return false;
-            if (ev.kind === 'status' && (ev.phase === 'step_start' || ev.phase === 'turn_start')) return false;
+            if (ev.kind === 'status' && (ev.phase === 'step_start' || ev.phase === 'turn_start' || ev.phase === 'turn_end')) return false;
             return true;
           });
-          const items = (visible.length ? visible : events).slice(-TRACE_STEPS);
+          // Prefer what the agent actually did (thinking, tools, replies,
+          // delivery); only fall back to step/token bookkeeping when there is
+          // nothing else in the recent window.
+          const recent = (visible.length ? visible : events).slice(-12);
+          const meaningful = recent.filter(ev => ev.kind !== 'status');
+          const picked = (meaningful.length >= Math.min(TRACE_STEPS, recent.length) ? meaningful : recent)
+            .slice(-TRACE_STEPS);
+          const items = picked.map((ev, idx) => {
+            let label = ev.label || ev.kind || '';
+            if (ev.kind === 'thinking') {
+              label = `思考 · ${label}`;
+            } else if (ev.kind === 'text') {
+              const first = label.split('\n').map(line => line.trim()).find(Boolean) || label;
+              label = `回复 · ${first}`;
+            } else if (ev.kind === 'final') {
+              const first = String(ev.text || '').split('\n').map(line => line.trim()).find(Boolean) || '';
+              const prev = picked[idx - 1];
+              const prevFirst = prev
+                ? (String(prev.text || prev.label || '').split('\n').map(line => line.trim()).find(Boolean) || '')
+                : '';
+              label = first && first !== prevFirst ? `交付完成 · ${first}` : '交付完成';
+            }
+            return { kind: ev.kind, label: label.slice(0, 130), detail: ev.text || ev.detail || '' };
+          });
           const tasks = Array.isArray(snapshotState?.tasks) ? snapshotState.tasks : [];
           const task = trace.task_id
             ? tasks.find(t => t.task_id === trace.task_id)
@@ -698,11 +721,11 @@
             ? (briefTitle(task.summary || task.title) || task.project || task.task_id || '')
             : '';
           return {
-            key: [trace.run_id, trace.task_id, trace.active, items.length, items[items.length - 1]?.label].join('|'),
+            key: [trace.run_id, trace.task_id, trace.active, items.map(it => it.label).join('~')].join('|'),
             active: !!trace.active,
             stamp: trace.task_id || String(trace.run_id || '').replace(/^RUN-/, ''),
             taskName,
-            items: items.map(ev => ({ kind: ev.kind, label: ev.label || ev.kind || '', detail: ev.detail || '' })),
+            items,
           };
         }
         // Hub / supervisor: aggregate the dispatch + receipt + consult feed
@@ -844,12 +867,22 @@
       // (turns, steps, tool calls) plus the hub/supervisor dispatch history.
       function renderTraces() {
         const zh = i18n.getLang() === 'zh';
+        const dataByRole = {};
+        for (const roleId of Object.keys(traceEls)) dataByRole[roleId] = traceFor(roleId, zh);
+        // While a role is actually running, keep its panel docked without any
+        // hover. Explicit hover/pin still takes priority over this.
+        const autoRoles = new Set();
+        if (!hoverTrace && !pinnedTrace) {
+          for (const roleId of Object.keys(traceEls)) {
+            if (dataByRole[roleId]?.active) autoRoles.add(roleId);
+          }
+        }
         for (const roleId of Object.keys(traceEls)) {
           const el = traceEls[roleId];
-          const data = traceFor(roleId, zh);
-          // Hover-only: nothing is docked on the stage unless the pointer is
-          // resting on this body (or its panel).
-          if (!data || (hoverTrace !== roleId && pinnedTrace !== roleId)) {
+          const data = dataByRole[roleId];
+          // Hover-only otherwise: nothing is docked on the stage unless the
+          // pointer is resting on this body (or its panel).
+          if (!data || (hoverTrace !== roleId && pinnedTrace !== roleId && !autoRoles.has(roleId))) {
             el.hidden = true;
             continue;
           }
