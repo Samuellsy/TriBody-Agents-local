@@ -383,6 +383,35 @@ def _candidate_tasks(tasks: list[dict[str, Any]], scope: dict[str, Any],
     return candidates[:6]
 
 
+def _collect_sources(tasks: list[dict[str, Any]], scope: dict[str, Any],
+                     codex_progress: Any) -> dict[str, dict[str, Any]]:
+    candidates = _candidate_tasks(tasks, scope)
+    sources: dict[str, dict[str, Any]] = {}
+    agy_tasks = [
+        task for task in candidates
+        if str(task.get("initiator") or "").lower() != "codex"
+    ]
+    if agy_tasks:
+        trace = _antigravity_trace(agy_tasks)
+        if trace:
+            sources["antigravity"] = trace
+    for task in candidates:
+        if str(task.get("initiator") or "").lower() != "codex":
+            continue
+        task_id = str(task.get("task_id") or "")
+        rows = (codex_progress or {}).get(task_id) if isinstance(codex_progress, dict) else None
+        trace = _codex_result(_bound_codex_rows(rows), task) if rows else None
+        if trace is None:
+            trace = _codex_rollout_trace(task)
+        if not trace:
+            continue
+        trace["task_id"] = task_id
+        existing = sources.get("codex")
+        if existing is None or str(trace.get("updated_at") or "") > str(existing.get("updated_at") or ""):
+            sources["codex"] = trace
+    return sources
+
+
 def latest_hub_trace(
     data_dir: Path,
     tasks: list[dict[str, Any]],
@@ -396,31 +425,26 @@ def latest_hub_trace(
     """Newest readable Hub stage messages for the current task (or None)."""
     if not allowed:
         return None
+    sources = _collect_sources(tasks, scope, codex_progress)
+    if not sources:
+        return None
     preferred = _preferred_source(preferred_provider)
-    candidates = _candidate_tasks(tasks, scope, preferred)
-    if not candidates:
+    if preferred and preferred in sources:
+        return sources[preferred]
+    return max(sources.values(), key=lambda trace: str(trace.get("updated_at") or ""))
+
+
+def all_hub_traces(
+    data_dir: Path,
+    tasks: list[dict[str, Any]],
+    dispatches: list[dict[str, Any]],
+    scope: dict[str, Any],
+    codex_progress: Any,
+    *,
+    allowed: bool = False,
+) -> dict[str, Any] | None:
+    """Both Hub sources; the cockpit picks the one matching its model switch."""
+    if not allowed:
         return None
-    traces: list[dict[str, Any]] = []
-    agy_tasks = [
-        task for task in candidates
-        if str(task.get("initiator") or "").lower() != "codex"
-    ]
-    if agy_tasks:
-        trace = _antigravity_trace(agy_tasks)
-        if trace:
-            traces.append(trace)
-    for task in candidates:
-        if str(task.get("initiator") or "").lower() != "codex":
-            continue
-        task_id = str(task.get("task_id") or "")
-        rows = (codex_progress or {}).get(task_id) if isinstance(codex_progress, dict) else None
-        trace = _codex_result(_bound_codex_rows(rows), task) if rows else None
-        if trace is None:
-            trace = _codex_rollout_trace(task)
-        if trace:
-            trace["task_id"] = task_id
-            traces.append(trace)
-    if not traces:
-        return None
-    traces.sort(key=lambda trace: str(trace.get("updated_at") or ""), reverse=True)
-    return traces[0]
+    sources = _collect_sources(tasks, scope, codex_progress)
+    return {"sources": sources} if sources else None

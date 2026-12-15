@@ -27,7 +27,7 @@ from .codex_context import CodexContextCache
 from .config import _configure_console_utf8, load_config, repo_root, resolve_data_dir, save_config
 from .demo import build_demo_snapshot, build_demo_tokens
 from .executor import latest_run_trace
-from .hub_trace import latest_hub_trace
+from .hub_trace import all_hub_traces
 from .orbit import project_orbit
 from .routing import evaluate_routing, reserve_advisor_gate
 from .public_progress import local_progress
@@ -414,15 +414,13 @@ class TriBodyApp:
         # Antigravity thinking+focus). Local loopback only, never persisted.
         hub_allowed = bool(local_client and not use_demo and self.metrics_local_only())
         scope_info = snap.get("task_scope") or {}
-        hub_provider = scope_info.get("hub_model") or ((config.get("roles") or {}).get("hub") or {}).get("provider") or ""
-        snap["hub_trace"] = latest_hub_trace(
+        snap["hub_trace"] = all_hub_traces(
             self.store.data_dir,
             snap.get("tasks", []),
             snap.get("dispatches", []),
             scope_info,
             snap.get("codex_progress") or {},
             allowed=hub_allowed,
-            preferred_provider=str(hub_provider),
         )
         return snap
 

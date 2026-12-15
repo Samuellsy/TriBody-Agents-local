@@ -802,8 +802,13 @@
 
         // Hub stage messages (Codex commentary / Antigravity thinking+focus):
         // they explain what the hub model is doing; keep the action summary
-        // when there is room.
-        const hubTrace = roleId === 'hub' && snapshotState?.hub_trace ? snapshotState.hub_trace : null;
+        // when there is room. The cockpit's Hub model switch picks the source.
+        const hubSources = snapshotState?.hub_trace?.sources || {};
+        const hubSelection = snapshotState?.model_view?.roles?.hub?.selected
+          || (snapshotState?.task_scope?.initiator === 'codex' ? 'astra' : 'neon');
+        const hubTrace = roleId === 'hub'
+          ? (hubSources[hubSelection === 'astra' ? 'codex' : 'antigravity'] || null)
+          : null;
         const hubItems = [];
         if (hubTrace && Array.isArray(hubTrace.items)) {
           for (const entry of hubTrace.items.slice(-TRACE_STEPS)) {
@@ -2666,9 +2671,16 @@
           const role = scoped
             ? (zh ? {hub:'中枢',executor:'执行',advisor:'监工组'}[id] : '')
             : (zh ? {hub:'中枢',executor:'执行',advisor:'顾问组'}[id] : '');
-          const model = scoped
-            ? (n?.provider || {hub:'Astra',executor:'DeepSeek',advisor:'Carbon + Opus'}[id])
-            : (id === 'advisor' ? 'Astra + Opus' : id === 'hub' ? 'Neon' : 'DeepSeek');
+          const fallbackModel = scoped
+            ? { hub: 'Astra', executor: 'DeepSeek', advisor: 'Carbon + Opus' }[id]
+            : { hub: 'Neon', executor: 'DeepSeek', advisor: 'Astra + Opus' }[id];
+          const provider = String(n?.provider || '').trim();
+          // model-usage decorates nodes with the currently selected short
+          // model name; the raw role provider can be a long configuration
+          // sentence, which must not leak into the chip.
+          const model = provider && provider.length <= 24 && !/[×·]/.test(provider)
+            ? provider
+            : fallbackModel;
           const _mu = typeof window !== 'undefined' ? window.TriBodyModelUsage : null;
           const modelHtml = _mu?.renderProviderInline
             ? _mu.renderProviderInline(model, n?.display_selected || (id === 'hub' ? 'neon' : id === 'executor' ? 'v4' : 'astra'))

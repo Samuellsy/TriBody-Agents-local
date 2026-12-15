@@ -277,3 +277,11 @@
   - 状态标签带序号：`开始第 N 步`、`第 N 步完成 · x tok`、`开始第 N 轮`、`本轮结束`；final 标为 `交付完成`。
   - 面板优先展示最近 12 条事件中的 thinking/工具/回复/交付，不再被 `完成一步/结束一轮` 占满；显示前缀 `思考 · / 回复 · / 交付完成 ·`，`latest_run_trace` 上限 14→30。
 - 测试：更新 `test_event_stream_trace.py`（中文动作标签、跨行工具名）；167 tests OK；privacy 97/0。
+
+
+## 2026-12-15 中枢模型切换同步到星盘
+
+- Hub 卡片里把 Neon 切成 Astra 后，星盘 Hub 芯片仍显示 Neon 的根因：`orbit.js` 对非作用域（日常）角色把模型名写死为 Neon/Astra+Opus/DeepSeek，没用 `decorateSnapshot` 给出的当前选择。改为优先使用被装饰节点上的短模型名（`n.provider`，仅短名/非配置长句），否则回退默认；厂商图标继续跟随 `display_selected`。
+- Hub 阶段消息改为双来源：`/api/state` 的 `hub_trace.sources = {antigravity: …, codex: …}`；前端按 `model_view.roles.hub.selected` 选择（neon→Antigravity，astra→Codex），切换模型后思考来源同步切换。
+- 实测：切换 Neon→Astra 后 Hub 芯片显示 `Astra` + OpenAI 图标，额度卡/监工配对（Carbon + Opus）同步；切回 Neon 恢复。星球本体仍是 Hub 角色纹理，不按 Neon/Astra 分贴图。
+- 测试：新增 `test_all_hub_traces_exposes_both_sources_for_client_switch`；169 tests OK；privacy 97/0。

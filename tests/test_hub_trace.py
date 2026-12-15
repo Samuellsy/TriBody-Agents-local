@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from tribody.hub_trace import latest_hub_trace
+from tribody.hub_trace import all_hub_traces, latest_hub_trace
 
 _TMP_ROOT = Path(__file__).resolve().parent.parent / ".tmp-tests"
 
@@ -157,6 +157,27 @@ class HubTraceTests(unittest.TestCase):
         self.assertIsNotNone(trace)
         self.assertEqual(trace["source"], "antigravity")
         self.assertEqual(trace["task_id"], "T-HUB001")
+
+    def test_all_hub_traces_exposes_both_sources_for_client_switch(self) -> None:
+        self._write_agy("conv-1", [
+            {"type": "USER_INPUT", "content": "T-HUB001"},
+            {"type": "PLANNER_RESPONSE", "step_index": 1,
+             "created_at": _iso(self.now), "model": "gemini-4-neon-high",
+             "thinking": "Neon stage thought", "tool_calls": []},
+        ])
+        codex_task = dict(self.task, task_id="T-CODEX2", title="Track 3B", initiator="codex")
+        with patch.dict(os.environ, self.env, clear=False):
+            payload = all_hub_traces(
+                self.root,
+                [self.task, codex_task],
+                [],
+                {"active": False},
+                {codex_task["task_id"]: [{"at": _iso(self.now), "text": "codex note"}]},
+                allowed=True,
+            )
+        sources = payload["sources"]
+        self.assertEqual(sources["antigravity"]["task_id"], "T-HUB001")
+        self.assertEqual(sources["codex"]["task_id"], "T-CODEX2")
 
     def test_local_gate_disables_collection(self) -> None:
         self._write_agy("conv-1", [
