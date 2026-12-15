@@ -670,7 +670,8 @@
 
       function traceKindClass(kind) {
         return ({
-          status: 'is-step', text: 'is-text', thinking: 'is-text', final: 'is-done',
+          status: 'is-step', text: 'is-text', thinking: 'is-text', focus: 'is-text',
+          commentary: 'is-text', final: 'is-done',
           tool: 'is-tool', tool_call: 'is-tool', tool_result: 'is-tool',
           session: 'is-session', dispatch: 'is-tool', receipt: 'is-done', consult: 'is-text',
         })[kind] || 'is-step';
@@ -713,7 +714,6 @@
           if (!ev || !ev.at) return false;
           return ev.source === roleId || ev.target === roleId;
         });
-        if (!matching.length) return null;
         // Prefer recent activity, but never leave the panel empty: when the
         // last dispatch is hours old, show the latest events anyway.
         const recent = matching.filter(ev => now - Date.parse(ev.at) <= TRACE_WINDOW_MS);
@@ -757,32 +757,86 @@
         }
         const ordered = [...groups.values()].sort((a, b) => b.at - a.at).slice(0, TRACE_STEPS);
         const node = (state?.nodes || []).find(n => n.id === roleId);
-        if (!ordered.length) return null;
-        const when = ordered[0].at
-          ? new Date(ordered[0].at).toLocaleTimeString(zh ? 'zh-CN' : 'en-GB', { hour: '2-digit', minute: '2-digit' })
+        const groupItems = ordered.map(group => {
+          const task = group.taskId ? tasks.find(t => t.task_id === group.taskId) : null;
+          let title = task
+            ? (briefTitle(task.summary || task.title) || task.project || task.taskId || '')
+            : briefTitle(String(group.dispatchSummary || '').replace(/^\[[^\]]+\]\s*/, ''));
+          title = title.slice(0, 36);
+          const acts = [];
+          if (group.dispatch) acts.push(`派单 ${group.dispatch}`);
+          if (group.receipt) {
+            const tally = Object.entries(group.outcomes).map(([name, count]) => `${name} ${count}`).join(' / ');
+            acts.push(`回执 ${group.receipt}${tally ? `（${tally}）` : ''}`);
+          }
+          if (group.consult) acts.push(`请示 ${group.consult}`);
+          return {
+            kind: group.latestKind === 'receipt' ? 'receipt' : group.latestKind,
+            label: `${acts.join(' · ')}${title ? ` · ${title}` : ''}`,
+            taskId: group.taskId,
+          };
+        });
+
+        // Hub stage messages (Codex commentary / Antigravity thinking+focus):
+        // they explain what the hub model is doing; keep the action summary
+        // when there is room.
+        const hubTrace = roleId === 'hub' && snapshotState?.hub_trace ? snapshotState.hub_trace : null;
+        const hubItems = [];
+        if (hubTrace && Array.isArray(hubTrace.items)) {
+          for (const entry of hubTrace.items.slice(-TRACE_STEPS)) {
+            const kind = entry.kind === 'focus' ? 'focus' : entry.kind === 'commentary' ? 'commentary' : 'thinking';
+            const prefix = kind === 'focus' ? (zh ? '焦点' : 'Focus')
+              : kind === 'commentary' ? (zh ? '进展' : 'Update')
+                : (zh ? '思考' : 'Thought');
+            const text = String(entry.text || '').replace(/\s+/g, ' ').trim();
+            if (!text) continue;
+            hubItems.push({
+              kind,
+              label: `${prefix} · ${text.slice(0, 84)}${text.length > 84 ? '…' : ''}`,
+              detail: text,
+            });
+          }
+        }
+        let items = groupItems;
+        if (hubItems.length) {
+          // Keep one action summary when stage messages exist, so the panel
+          // still says which task the hub is working on.
+          let shownHub = hubItems;
+          if (groupItems.length && hubItems.length >= TRACE_STEPS) {
+            shownHub = hubItems.slice(-(TRACE_STEPS - 1));
+          }
+          const actionRoom = TRACE_STEPS - shownHub.length;
+          let shownGroup = groupItems.slice(0, actionRoom);
+          if (actionRoom && shownGroup.length && hubTrace?.task_id) {
+            const match = groupItems.find(it => it.taskId === hubTrace.task_id);
+            if (match) {
+              shownGroup = [match, ...shownGroup.filter(it => it !== match)].slice(0, actionRoom);
+            }
+          }
+          items = [...shownGroup, ...shownHub].slice(0, TRACE_STEPS);
+        }
+        if (!items.length) return null;
+        const hubAt = hubTrace ? Date.parse(hubTrace.updated_at || '') : NaN;
+        const groupAt = ordered[0]?.at || 0;
+        const stampAt = Number.isFinite(hubAt) ? Math.max(hubAt, groupAt) : groupAt;
+        const when = stampAt
+          ? new Date(stampAt).toLocaleTimeString(zh ? 'zh-CN' : 'en-GB', { hour: '2-digit', minute: '2-digit' })
+          : '';
+        const hubKey = hubTrace
+          ? [hubTrace.updated_at, hubTrace.active, hubItems.map(it => it.label).join('~')].join('|')
           : '';
         return {
-          key: ordered.map(g => [g.taskId, g.at, g.dispatch, g.receipt, g.consult, g.latestKind].join(':')).join('|') + (node?.active ? '|a' : ''),
-          active: !!node?.active,
+          key: ordered.map(g => [g.taskId, g.at, g.dispatch, g.receipt, g.consult, g.latestKind].join(':')).join('|')
+            + `|${hubKey}|${node?.active ? 'a' : ''}`,
+          active: hubTrace ? !!hubTrace.active : !!node?.active,
+          stateText: hubTrace
+            ? (hubTrace.active ? (zh ? '思考中' : 'thinking') : (zh ? '空闲' : 'idle'))
+            : '',
           stamp: when,
-          items: ordered.map(group => {
-            const task = group.taskId ? tasks.find(t => t.task_id === group.taskId) : null;
-            let title = task
-              ? (briefTitle(task.summary || task.title) || task.project || task.taskId || '')
-              : briefTitle(String(group.dispatchSummary || '').replace(/^\[[^\]]+\]\s*/, ''));
-            title = title.slice(0, 36);
-            const acts = [];
-            if (group.dispatch) acts.push(`派单 ${group.dispatch}`);
-            if (group.receipt) {
-              const tally = Object.entries(group.outcomes).map(([name, count]) => `${name} ${count}`).join(' / ');
-              acts.push(`回执 ${group.receipt}${tally ? `（${tally}）` : ''}`);
-            }
-            if (group.consult) acts.push(`请示 ${group.consult}`);
-            return {
-              kind: group.latestKind === 'receipt' ? 'receipt' : group.latestKind,
-              label: `${acts.join(' · ')}${title ? ` · ${title}` : ''}`,
-            };
-          }),
+          taskName: hubTrace && hubItems.length
+            ? `${hubTrace.source === 'codex' ? 'Astra' : 'Neon'}${hubTrace.model ? ' · ' + hubTrace.model : ''}`
+            : '',
+          items,
         };
       }
 
@@ -805,10 +859,12 @@
           }
           traceCache[roleId] = data.key;
           const meta = TRACE_HEAD[roleId] || { zh: roleId, en: roleId };
+          const stateWord = data.stateText
+            || (data.active ? (zh ? '运行中' : 'running') : (zh ? '已结束' : 'finished'));
           const head = `<div class="orbit-trace-head">`
             + `<span class="trace-dot${data.active ? ' is-live' : ''}"></span>`
             + `<span>${zh ? meta.zh : meta.en}</span>`
-            + `<em>${esc(data.stamp)} · ${data.active ? (zh ? '运行中' : 'running') : (zh ? '已结束' : 'finished')}</em>`
+            + `<em>${esc(data.stamp)} · ${stateWord}</em>`
             + `</div>`;
           const taskLine = data.taskName
             ? `<div class="orbit-trace-task" title="${esc(data.taskName)}">`

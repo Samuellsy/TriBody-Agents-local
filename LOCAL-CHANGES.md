@@ -255,3 +255,14 @@
 - 历史清理：6 个 review 任务按新规则自动关闭（无可用检查 → 已完成·未验证）；两条 2026-12-12 的“只回复 OK”阻塞测试单归档为完成。剩余 3 条 blocked（2 条执行超时、1 条监工首验未通过）留在“需要我处理”。
 - 说明：自动调用监工模型（Astra/Carbon/Opus）评审未接线，无检查清单任务走“已完成·未验证”兜底；如需要真正的监工自动评审，需要另接一次模型评审。
 - 验证：新增 2 条自动化测试；161 tests OK；verify_setup ok；privacy 95/0。
+
+
+## 2026-12-15 中枢阶段思考（Hub trace）
+
+- 新增 `tribody/hub_trace.py`：`/api/state` 的 `hub_trace` 为当前 Hub 提供阶段消息。
+  - Neon / Antigravity：读取 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` 的 `PLANNER_RESPONSE.thinking` 与 `update_focus`，按任务 ID/标题关键词/项目匹配会话（分数 < 2 不匹配），取最近 3 条；用户原话、工具参数只参与匹配，不返回。
+  - Astra / Codex：优先用 `data/codex-progress` 已绑定的 commentary，否则扫描 `~/.codex/sessions/**/rollout-*.jsonl` 的 `AgentMessage(commentary)`；最近 3 条。
+  - 仅 loopback + 默认 data + 本地 overlay（`metrics_local_only()`）返回，不落库、不写文件；LAN 只读/demo 为 None。匹配任务跟随当前 Hub 角色（scope hub_model 或 roles.hub.provider）。
+- Hub 面板：顶部显示模型来源（`Neon · gemini-…` / `Astra · Codex`），阶段消息为 `思考/焦点/进展 · 文本`，保留 1 条按任务的派单/回执汇总；状态文案 `思考中/空闲`；无消息时退回原行为。
+- 本机创建了 `data/codex-progress/` 以启用 Codex turn 绑定（opt-in）。
+- 测试：`tests/test_hub_trace.py` 6 条；167 tests OK；verify ok；privacy 95/0；真实数据验证 Neon `T-B91ED4` 的 thinking/focus 匹配正确。
