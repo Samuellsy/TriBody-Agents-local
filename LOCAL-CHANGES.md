@@ -244,3 +244,14 @@
 - 现象：`bin\dsh-headless.cmd` 是 cmd 外壳，watchdog 只 `proc.kill()` 了 cmd.exe，真正的 dsh node 子进程继续运行并保持 stdout 管道，导致 `timeout_seconds`（默认 900s）实际失效、任务长时间停在 in_progress。
 - 修复：Windows 下 watchdog 改用 `taskkill /T /F /PID <pid>` 终止整棵进程树；POSIX 仍用 `proc.kill()`。
 - 回归：新增 `test_timeout_stops_a_long_event_stream_run`（60s 睡眠桩 + 2s 超时，实测约 3s 内结束）；159 tests OK，privacy 95/0。
+
+
+## 2026-12-15 验收自动化（方案 A）
+
+- 本地 `data/settings.json`（不入库）打开 `automation.auto_accept=true`、`auto_rework=true`、`max_retries=2`。
+- `practical.run_auto_verification`：状态为 `review` 且无 `checks`、或 `category` 无验收命令（`run_acceptance` 返回 `not_run/unverified`）的任务，自动标为 `done` 并记录 `auto_accept.status="unverified"`（`not_supervisor_review`），不再永久停在待验收；有检查清单的任务仍按原逻辑（通过→done，失败→自动返工，超限后留 `review` 等人工处理）。
+- rail 的“待验收”改名“需要我处理”：只列 `review`（自动验收未过等）和 `blocked` 任务；每条给出原因（自动验收未通过、已阻塞·执行超时、监工评审结论等），不再显示“进度 88% · review”。总览页待验收表同步替换为原因列。
+- 状态/阶段/提示文案同步改为“待处理 / 需要我处理 / 已完成·未验证”；`autoAcceptLabel` 说明新行为。
+- 历史清理：6 个 review 任务按新规则自动关闭（无可用检查 → 已完成·未验证）；两条 2026-12-12 的“只回复 OK”阻塞测试单归档为完成。剩余 3 条 blocked（2 条执行超时、1 条监工首验未通过）留在“需要我处理”。
+- 说明：自动调用监工模型（Astra/Carbon/Opus）评审未接线，无检查清单任务走“已完成·未验证”兜底；如需要真正的监工自动评审，需要另接一次模型评审。
+- 验证：新增 2 条自动化测试；161 tests OK；verify_setup ok；privacy 95/0。

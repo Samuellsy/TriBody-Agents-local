@@ -390,6 +390,34 @@ class AutomationTests(PracticalTestBase):
         self.assertEqual(current["status"], "review")
         self.assertEqual(current["auto_accept"]["status"], "failed")
 
+    def test_review_task_without_checks_is_closed_unverified(self) -> None:
+        task = self.task()
+        self.store.update_task(task["task_id"], status="review", stage="review", progress=88)
+        save_settings(self.data_dir, {"automation": {"auto_accept": True}})
+
+        out = run_auto_verification(self.store)
+
+        self.assertEqual(out["changed"], 1)
+        current = next(t for t in self.store.get_tasks() if t["task_id"] == task["task_id"])
+        self.assertEqual(current["status"], "done")
+        self.assertEqual(current["auto_accept"]["status"], "unverified")
+        self.assertTrue(current["auto_accept"]["not_supervisor_review"])
+        self.assertEqual(out["results"][0]["status"], "unverified")
+        self.assertEqual(run_auto_verification(self.store)["changed"], 0)
+
+    def test_general_category_without_acceptance_plan_is_closed_unverified(self) -> None:
+        task = self.task(category="general")
+        self.store.update_task(task["task_id"], status="review", stage="review", progress=88)
+        save_settings(self.data_dir, {"automation": {"auto_accept": True}})
+
+        out = run_auto_verification(self.store)
+
+        self.assertEqual(out["changed"], 1)
+        current = next(t for t in self.store.get_tasks() if t["task_id"] == task["task_id"])
+        self.assertEqual(current["status"], "done")
+        self.assertEqual(current["auto_accept"]["status"], "unverified")
+        self.assertEqual(out["results"][0]["status"], "unverified")
+
 
 if __name__ == "__main__":
     unittest.main()

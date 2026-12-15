@@ -194,19 +194,19 @@
     $('overviewAnomalies').innerHTML = anomalyHtml(anomalies, 6);
     $('automationAnomalies').innerHTML = anomalyHtml(anomalies, 40);
 
-    const reviewTasks = (state?.tasks || []).filter(task => task.status === 'review');
-    $('acceptanceList').innerHTML = reviewTasks.length
-      ? `<div class="table-wrap"><table class="task-table"><thead><tr><th>Task</th><th>Project</th><th>Source</th><th>%</th><th>Updated</th><th></th></tr></thead><tbody>
-        ${reviewTasks.map(task => `<tr>
+    const attentionTasks = (state?.tasks || []).filter(task => task.status === 'review' || task.status === 'blocked');
+    $('acceptanceList').innerHTML = attentionTasks.length
+      ? `<div class="table-wrap"><table class="task-table"><thead><tr><th>Task</th><th>Project</th><th>Source</th><th>${local('原因', 'Why')}</th><th>Updated</th><th></th></tr></thead><tbody>
+        ${attentionTasks.map(task => `<tr>
           <td><strong>${esc(task.title)}</strong><small>${esc(task.task_id)}</small></td>
           <td>${esc(task.project)}</td>
           <td>${esc(isDirectTask(task) ? sourceLabel(task) : task.owner)}</td>
-          <td>${esc(String(task.progress ?? 88))}%</td>
+          <td>${esc(taskAttentionReason(task))}</td>
           <td>${formatAgo(task.updated_at)}</td>
           <td><button type="button" data-inspect-task="${esc(task.task_id)}">${t('inspectBtn')}</button></td>
         </tr>`).join('')}
       </tbody></table></div>`
-      : `<p class="empty-note">${local('没有等待验收的任务。', 'Nothing is waiting for acceptance.')}</p>`;
+      : `<p class="empty-note">${local('没有需要处理的任务。', 'Nothing needs your attention.')}</p>`;
 
     const recent = (state?.tasks || []).slice()
       .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
@@ -512,9 +512,9 @@
     ].join(' → ');
     const reviewed = review?.status === 'reviewed' && !!review?.evidence;
     el.hidden = false;
+    el.title = chain;
     el.innerHTML = `
       <span class="task-scope-kicker">${esc(zh ? (scope.origin_zh || '直派') : (scope.origin_en || 'Task scope'))}</span>
-      <span class="task-scope-chain">${esc(chain)}</span>
       <span class="task-scope-task">${esc(scope.task_id)}</span>
       <span class="task-scope-state" data-state="${reviewed ? 'ok' : 'pending'}">${esc(reviewText(review, zh))}</span>
     `;
@@ -576,8 +576,14 @@
       : '';
     const selected = node.display_provider || node.display_name || node.id;
     const modelLine = selected;
+    const modelHtml = modelUsage.renderProviderInline
+      ? modelUsage.renderProviderInline(modelLine, node.display_selected)
+      : esc(modelLine);
+    const shortRole = zh
+      ? ({ hub: '中枢', executor: '执行', advisor: '监工' }[node.id] || node.display_name || node.id)
+      : ({ hub: 'Hub', executor: 'Exec', advisor: 'Sup' }[node.id] || node.display_name || node.id);
     return `<button type="button" class="top-model-summary" data-model-card-toggle="${esc(node.id)}" aria-expanded="${openModelId === node.id ? 'true' : 'false'}" aria-label="${esc(`${node.display_name || node.id} · ${winHtml.replace(/<[^>]+>/g, ' ')}`)}">
-      <span class="tms-id"><i class="tms-orb"></i><span class="tms-name">${esc(node.display_name || node.id)}<small>${esc(modelLine)}</small></span></span>
+      <span class="tms-id"><i class="tms-orb"></i><span class="tms-name"><span class="tms-role">${esc(shortRole)}</span><small class="tms-model-line">${modelHtml}</small></span></span>
       <span class="tms-windows">${winHtml}</span>
       <span class="tms-side">
         <span class="tms-status" data-tone="${tone}">${esc(node.display_idle ? local('空闲', 'Idle') : statusText(status))}</span>
@@ -611,7 +617,7 @@
       const scopeReview = { status: n.review_status, evidence: n.reviewed ? 'backend' : null };
       const advisorExtra = n.id === 'advisor'
         ? (n.display_direct
-          ? `<div class="role-caption task-scope-review">${esc(local('监工组', 'Supervisors'))} ${esc(n.display_provider || '')} · ${reviewText(scopeReview, zh)}</div>`
+          ? `<div class="role-caption task-scope-review">${esc(local('监工组', 'Supervisors'))} ${modelUsage.renderProviderInline ? modelUsage.renderProviderInline(n.display_provider || '', n.display_selected) : esc(n.display_provider || '')} · ${reviewText(scopeReview, zh)}</div>`
           : `<button class="consult-pair" type="button" data-consult ${ro ? 'disabled' : ''}>
               <span>${esc(n.display_provider || 'Astra + Opus')} ${zh ? '共同监督' : 'joint review'}</span>
               <span class="astra">→ Astra ${zh ? '指挥' : 'leads'} ↗</span>
@@ -873,7 +879,7 @@
     const next = task.status === 'done'
       ? (zh ? '无需继续执行；如需扩展请新建任务。' : 'No further execution needed; create a new task for follow-up.')
       : task.status === 'review'
-        ? (zh ? '等待验收：核对回执/检查结果后再决定通过或返工。' : 'Awaiting acceptance: verify the receipt/check result, then pass or return.')
+        ? (zh ? '需要处理：自动验收未通过或无可用检查；查看回执/检查结果后决定通过或返工。' : 'Needs attention: auto verification failed or had no checks; review the receipt and decide whether to accept or return it.')
         : task.status === 'blocked'
           ? (zh ? '先处理阻塞原因，再恢复执行。' : 'Resolve the blocker before resuming.')
           : (zh ? '继续执行并上报公开阶段结论。' : 'Continue execution and publish the next public phase outcome.');
@@ -985,7 +991,7 @@
 
   function updateRailBadges() {
     const anomalies = practical()?.anomalies || [];
-    const acceptance = (state?.tasks || []).filter(task => task.status === 'review');
+    const acceptance = (state?.tasks || []).filter(task => task.status === 'review' || task.status === 'blocked');
     const decisions = (state?.decisions || []).filter(d => d.status === 'pending');
     const counts = {
       anomalies: anomalies.length,
@@ -1012,6 +1018,31 @@
       || '';
   }
 
+  function taskAttentionReason(task) {
+    const zh = i18n.getLang() === 'zh';
+    const auto = task.auto_accept && typeof task.auto_accept === 'object' ? task.auto_accept : null;
+    const acceptance = task.acceptance && typeof task.acceptance === 'object' ? task.acceptance : null;
+    if (auto?.status === 'failed' || acceptance?.status === 'failed') {
+      const retries = Number(auto?.retry_count) || 0;
+      return zh
+        ? `自动验收未通过${retries ? ` · 已重试 ${retries} 次` : ''}`
+        : `Auto verification failed${retries ? ` · ${retries} retries` : ''}`;
+    }
+    if (task.status === 'blocked') {
+      const events = Array.isArray(task.events) ? task.events : [];
+      const last = [...events].reverse().find(ev => ev && (ev.text || ev.detail));
+      const raw = String(last?.text || last?.detail || '').replace(/\s+/g, ' ').trim();
+      const reason = /timeout/i.test(raw)
+        ? (zh ? '执行超时' : 'Execution timed out')
+        : /failed/i.test(raw)
+          ? (zh ? '执行失败' : 'Execution failed')
+          : raw.slice(0, 40);
+      return zh ? `已阻塞 · ${reason || '需要你决定'}` : `Blocked · ${reason || 'needs your decision'}`;
+    }
+    if (task.status === 'review') return zh ? '等待处理' : 'Waiting for you';
+    return '';
+  }
+
   function taskRowHtml(task, extra = '') {
     return `<button type="button" class="rail-task" data-inspect-task="${esc(task.task_id)}">
       <strong>${esc(task.summary || task.title || task.task_id)}</strong>
@@ -1030,7 +1061,7 @@
     const tasks = (state?.tasks || []).slice().sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
     const anomalies = practical()?.anomalies || [];
     const decisions = (state?.decisions || []).filter(d => d.status === 'pending');
-    const reviewTasks = tasks.filter(task => task.status === 'review');
+    const attentionTasks = tasks.filter(task => task.status === 'review' || task.status === 'blocked');
     const latest = tasks.slice(0, 4);
     const fullBtn = tab => `<button type="button" class="rail-open-full" data-open-workspace="${tab}">${t('openFullPanel')}</button>`;
     const empty = text => `<p class="rail-empty">${esc(text)}</p>`;
@@ -1062,8 +1093,8 @@
     }
     if (railCat === 'acceptance') {
       return `<div class="rail-section">
-        <div class="rail-section-title"><span>${t('railAcceptance')}</span><span>${reviewTasks.length}</span></div>
-        ${reviewTasks.length ? reviewTasks.map(task => taskRowHtml(task, `<small>${local('进度', 'Progress')} ${esc(String(task.progress ?? 88))}% · ${esc(task.stage || '')}</small>`)).join('') : empty(local('没有等待验收的任务。', 'Nothing is waiting for acceptance.'))}
+        <div class="rail-section-title"><span>${t('railAcceptance')}</span><span>${attentionTasks.length}</span></div>
+        ${attentionTasks.length ? attentionTasks.map(task => taskRowHtml(task, `<small>${esc(taskAttentionReason(task))}</small>`)).join('') : empty(local('没有需要处理的任务。', 'Nothing needs your attention.'))}
         ${fullBtn('overview')}
       </div>`;
     }

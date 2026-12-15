@@ -1059,16 +1059,30 @@ def run_auto_verification(store: Any, *, task_id: str | None = None, force: bool
                     results.append({"task_id": tid, "status": "blocked", "source": "task_type_profile",
                                     "reason": "acceptance_exception"})
                     continue
+                status = outcome.get("status")
                 results.append({
                     "task_id": tid,
-                    "status": outcome.get("status"),
+                    "status": status,
                     "source": "task_type_profile",
                     "attempt_key": outcome.get("attempt_key"),
                 })
-                if outcome.get("status") in ("passed", "failed", "blocked"):
+                if status in ("passed", "failed", "blocked"):
+                    changed += 1
+                elif status in ("not_run", "unverified") and task.get("status") == "review":
+                    # This category has no acceptance commands configured.
+                    # Close it as done-unverified instead of parking it in the
+                    # human acceptance queue indefinitely.
+                    _close_unverified(store, tid, str(outcome.get("reason") or "no_verification_plan"),
+                                      source="task_type_profile")
+                    results[-1]["status"] = "unverified"
                     changed += 1
                 continue
-            results.append({"task_id": tid, "status": "skipped", "reason": "no_checks"})
+            if task.get("status") == "review":
+                _close_unverified(store, tid, "no_checks", source="no_checks")
+                results.append({"task_id": tid, "status": "unverified", "reason": "no_checks"})
+                changed += 1
+            else:
+                results.append({"task_id": tid, "status": "skipped", "reason": "no_checks"})
             continue
         if not all(any(c.startswith(prefix) for prefix in DEFAULT_ALLOWED_PREFIXES) for c in checks):
             results.append({"task_id": tid, "status": "blocked", "reason": "check_not_allowlisted"})
@@ -1131,6 +1145,23 @@ def run_auto_verification(store: Any, *, task_id: str | None = None, force: bool
             changed += 1
             results.append({"task_id": tid, "status": attempt["status"], "receipt_hash": receipt_hash})
     return {"ok": True, "enabled": True, "changed": changed, "results": results}
+
+
+def _close_unverified(store: Any, task_id: str, reason: str, *, source: str) -> None:
+    """Close a finished task that has no verification path as done-unverified."""
+    store.update_task(task_id, status="done", stage="done", progress=100)
+    store.append_task_event(task_id, "report", "无可用验收命令 · 自动标记完成（未验证）")
+    _set_auto_accept(store, task_id, {
+        "attempt_key": f"unverified:{source}",
+        "status": "unverified",
+        "at": utc_now(),
+        "evidence": {
+            "verdict": "UNVERIFIED",
+            "reason": reason,
+            "not_supervisor_review": True,
+        },
+        "not_supervisor_review": True,
+    })
 
 
 def _set_auto_accept(store: Any, task_id: str, attempt: dict[str, Any]) -> None:

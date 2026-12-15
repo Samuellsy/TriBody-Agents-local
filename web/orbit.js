@@ -53,7 +53,7 @@
     if (task?.status === 'done' || task?.stage === 'done') {
       pct = 100; phase = 'done'; zh = '完成'; en = 'Done';
     } else if (task?.status === 'review' || task?.stage === 'review') {
-      pct = Math.max(85, Math.min(99, pct || 88)); phase = 'review'; zh = '待验收'; en = 'Review';
+      pct = Math.max(85, Math.min(99, pct || 88)); phase = 'review'; zh = '待处理'; en = 'Needs attention';
     } else if (task?.stage === 'intake') {
       pct = 5; phase = 'intake'; zh = '接单'; en = 'Intake';
     } else if (task?.stage === 'plan') {
@@ -2280,7 +2280,7 @@
               cls: 'is-delivered',
               active: progress.phase !== 'done',
               idle: false,
-              title: `${zh ? '已交付，等待验收' : 'Delivered, waiting for review'} · ${(zh ? progress.summary_zh : progress.summary_en) || phase}`,
+              title: `${zh ? '已交付，待处理' : 'Delivered, needs attention'} · ${(zh ? progress.summary_zh : progress.summary_en) || phase}`,
             };
           }
           return {
@@ -2579,7 +2579,11 @@
             : (zh ? {hub:'中枢',executor:'执行',advisor:'顾问组'}[id] : '');
           const model = scoped
             ? (n?.provider || {hub:'Astra',executor:'DeepSeek',advisor:'Carbon + Opus'}[id])
-            : (id === 'advisor' ? '<span class="astra">Astra</span> + Opus' : id === 'hub' ? 'Neon' : 'DeepSeek');
+            : (id === 'advisor' ? 'Astra + Opus' : id === 'hub' ? 'Neon' : 'DeepSeek');
+          const _mu = typeof window !== 'undefined' ? window.TriBodyModelUsage : null;
+          const modelHtml = _mu?.renderProviderInline
+            ? _mu.renderProviderInline(model, n?.display_selected || (id === 'hub' ? 'neon' : id === 'executor' ? 'v4' : 'astra'))
+            : (!scoped && id === 'advisor' ? '<span class="astra">Astra</span> + Opus' : esc(model));
           const nodeLabel = scoped
             ? (n?.name || {hub:'Hub',executor:'Executor',advisor:'Supervisors'}[id])
             : labels[id];
@@ -2599,7 +2603,7 @@
               taskLine = `<small class="node-task" title="${esc(taskName)}">▸ ${esc(taskName.slice(0, 20))}${taskName.length > 20 ? '…' : ''}</small>`;
             }
           }
-          const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small>${scoped ? esc(model) : model}${satCount}</small>${taskLine}${progressHtml(n, zh)}`;
+          const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small class="node-model-line">${modelHtml}${satCount ? `<span class="node-sat-count">${esc(satCount)}</span>` : ''}</small>${taskLine}${progressHtml(n, zh)}`;
           if (nextHtml !== lastButtonHtml[id]) {
             b.innerHTML = nextHtml;
             lastButtonHtml[id] = nextHtml;

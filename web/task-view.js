@@ -12,8 +12,31 @@ window.TriBodyTaskView = (() => {
     if (!notes?.length) return rows;
     return [...rows, ...notes].sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
   }
+  function fmtCompactTokens(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || num < 0) return local('未记录', 'Unavailable');
+    if (num >= 1e6) return (num / 1e6).toFixed(1) + 'M tok';
+    if (num >= 1e3) return (num / 1e3).toFixed(1) + 'k tok';
+    return Math.round(num) + ' tok';
+  }
+  function fmtCompactDuration(ms) {
+    const num = Number(ms);
+    if (!Number.isFinite(num) || num < 0) return '—';
+    const sec = Math.round(num / 1000);
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+  function cleanMilestoneText(raw) {
+    const text = String(raw ?? '');
+    if (window.TriBodyI18n.getLang() !== 'zh') return text;
+    return text.replace(/\s*·\s*no_verification_configured\b/g, '');
+  }
   function message(row) {
-    const text = String(row.text ?? '');
+    const text = cleanMilestoneText(row.text ?? '');
     const note = row.phase === 'commentary';
     const label = note ? '<b class="progress-author">Codex</b>' : '';
     if (text.length <= 38 && !text.includes('\n')) return `<span>${label}${esc(text)}</span>`;
@@ -89,7 +112,7 @@ window.TriBodyTaskView = (() => {
     const rows = merged(snapshot, id, p.timeline?.length ? p.timeline : report?.timeline || []);
     const pct = done ? 100 : Math.min(99,Math.max(0,Number(p.pct ?? task.progress) || 0));
     const phase = done ? local('已完成','Completed') : local(p.phase_zh,p.phase_en) ||
-      ({blocked:local('阻塞','Blocked'), review:local('待验收','Review')})[task.status] || local('进行中','Active');
+      ({blocked:local('阻塞','Blocked'), review:local('待处理','Needs attention')})[task.status] || local('进行中','Active');
     const origin = local(scope?.origin_zh, scope?.origin_en) ||
       ({codex:'Codex',antigravity:'Antigravity',neon:'Neon'})[task.initiator];
     const title = task.title || p.title || id;
@@ -99,19 +122,26 @@ window.TriBodyTaskView = (() => {
     const executor = task.executor === 'dsh' || scope ? 'DeepSeek' : task.executor || (snapshot.codex_progress?.[id]?.length ? 'Codex' : '');
     const cost = report?.cost;
     const estimate = cost?.codex_session;
-    const usage = cost?.available && Number.isFinite(cost.tokens?.total) ? cost.tokens.total.toLocaleString()+' tokens'
+    const exactUsage = cost?.available && Number.isFinite(cost.tokens?.total)
+      ? cost.tokens.total.toLocaleString() + ' tokens'
       : estimate?.available && estimate.exclusive_interval && Number.isFinite(estimate.delta_tokens)
-        ? local('会话估算 ','Session est. ')+estimate.delta_tokens.toLocaleString()+' tokens'
-        : local('未记录','Unavailable');
+        ? local('会话估算 ', 'Session est. ') + estimate.delta_tokens.toLocaleString() + ' tokens'
+        : local('未记录', 'Unavailable');
+    const usage = cost?.available && Number.isFinite(cost.tokens?.total)
+      ? fmtCompactTokens(cost.tokens.total)
+      : estimate?.available && estimate.exclusive_interval && Number.isFinite(estimate.delta_tokens)
+        ? '~' + fmtCompactTokens(estimate.delta_tokens)
+        : local('未记录', 'N/A');
     const ms = report?.durations?.total_ms;
     const seconds = Math.round(ms/1000);
-    const duration = Number.isFinite(ms) ? Math.floor(seconds/60)+'m '+seconds%60+'s' : '—';
+    const exactDuration = Number.isFinite(ms) ? Math.floor(seconds/60)+'m '+seconds%60+'s' : '—';
+    const duration = fmtCompactDuration(ms);
     const alerts = report?.anomalies || snapshot.practical?.anomalies?.filter(a => a.task_id === id) || [];
     const choices = scope?.active_tasks || [];
     const html = `
       ${choices.length>1 ? '<div class="current-task-switch">'+choices.map(t => {
         const raw = String(t.summary || t.title || t.task_id || '');
-        const label = raw.length > 14 ? raw.slice(0, 14) + '…' : raw;
+        const label = raw.length > 12 ? raw.slice(0, 12) + '…' : raw;
         return `<button type="button" data-panel-choice="${esc(t.task_id)}" class="${t.task_id===id?'is-current':''}" title="${esc(raw)}">${esc(label)}</button>`;
       }).join('')+'</div>':''}
       ${briefExpanded
@@ -119,12 +149,12 @@ window.TriBodyTaskView = (() => {
         : `<p class="current-task-title">${esc(title)}</p>`}
       <div class="current-progress"><div><span>${esc(phase)}</span><b>${done?'':local('预估 ','Est. ')}${pct}%</b></div><i><u style="width:${pct}%"></u></i></div>
       <h3 class="progress-heading">${local('阶段记录','Milestones')}
-        ${rows.length > 3 ? `<button type="button" data-panel-history aria-expanded="${showAll}">${showAll ? local('收起','Collapse') : local('展开全部','Show all')+' ('+rows.length+')'}</button>` : ''}
+        ${rows.length > 2 ? `<button type="button" data-panel-history aria-expanded="${showAll}">${showAll ? local('收起','Collapse') : local('全部','All')+' ('+rows.length+')'}</button>` : ''}
       </h3>
-      ${rows.length ? timeline(showAll ? rows : rows.slice(-3)) : '<p class="empty-note">'+local('暂无阶段记录','No milestones yet')+'</p>'}
+      ${rows.length ? timeline(showAll ? rows : rows.slice(-2)) : '<p class="empty-note">'+local('暂无阶段记录','No milestones yet')+'</p>'}
       <div class="current-task-cost">
-        <div><span>${local('本次消耗','Usage')}</span><b>${usage}</b></div>
-        <div><span>${local('耗时','Duration')}</span><b>${duration}</b></div>
+        <div title="${esc(exactUsage)}"><span>${local('消耗','Usage')}</span><b>${esc(usage)}</b></div>
+        <div title="${esc(exactDuration)}"><span>${local('耗时','Duration')}</span><b>${esc(duration)}</b></div>
         <div><span>${local('返工','Rework')}</span><b>${esc(task.rework_count || 0)}</b></div>
       </div>
       ${alerts.length ? '<p class="current-task-alert">'+esc(local(alerts[0].reason_zh,alerts[0].reason_en))+'</p>' : ''}
