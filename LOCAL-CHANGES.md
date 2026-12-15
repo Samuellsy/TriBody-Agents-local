@@ -285,3 +285,5 @@
 - Hub 阶段消息改为双来源：`/api/state` 的 `hub_trace.sources = {antigravity: …, codex: …}`；前端按 `model_view.roles.hub.selected` 选择（neon→Antigravity，astra→Codex），切换模型后思考来源同步切换。
 - 实测：切换 Neon→Astra 后 Hub 芯片显示 `Astra` + OpenAI 图标，额度卡/监工配对（Carbon + Opus）同步；切回 Neon 恢复。星球本体仍是 Hub 角色纹理，不按 Neon/Astra 分贴图。
 - 测试：新增 `test_all_hub_traces_exposes_both_sources_for_client_switch`；169 tests OK；privacy 97/0。
+
+- 2026-12-15：Executor 芯片去掉任务名那一行（面板里仍有任务名），芯片只保留角色/状态/模型。

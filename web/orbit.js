@@ -2688,23 +2688,7 @@
           const nodeLabel = scoped
             ? (n?.name || {hub:'Hub',executor:'Executor',advisor:'Supervisors'}[id])
             : labels[id];
-          // Which task is the executor actually running? Show it on the chip
-          // instead of only the model/concurrency counter.
-          let taskLine = '';
-          if (id === 'executor') {
-            const tasks = Array.isArray(snapshotState?.tasks) ? snapshotState.tasks : [];
-            const runTaskId = snapshotState?.run_trace?.task_id
-              || (scope?.task_id || '');
-            const runTask = (runTaskId && tasks.find(t => t.task_id === runTaskId))
-              || tasks.find(t => t.owner === 'executor' && t.status === 'in_progress');
-            const taskName = runTask
-              ? (briefTitle(runTask.summary || runTask.title) || runTask.project || runTask.task_id || '')
-              : '';
-            if (taskName) {
-              taskLine = `<small class="node-task" title="${esc(taskName)}">▸ ${esc(taskName.slice(0, 20))}${taskName.length > 20 ? '…' : ''}</small>`;
-            }
-          }
-          const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small class="node-model-line">${modelHtml}${satCount ? `<span class="node-sat-count">${esc(satCount)}</span>` : ''}</small>${taskLine}${progressHtml(n, zh)}`;
+          const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small class="node-model-line">${modelHtml}${satCount ? `<span class="node-sat-count">${esc(satCount)}</span>` : ''}</small>${progressHtml(n, zh)}`;
           if (nextHtml !== lastButtonHtml[id]) {
             b.innerHTML = nextHtml;
             lastButtonHtml[id] = nextHtml;
