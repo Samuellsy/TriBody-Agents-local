@@ -704,39 +704,84 @@
             items: items.map(ev => ({ kind: ev.kind, label: ev.label || ev.kind || '', detail: ev.detail || '' })),
           };
         }
-        // Hub / supervisor: their activity is the dispatch + receipt + consult
-        // feed already recorded per role, not a model event stream.
+        // Hub / supervisor: aggregate the dispatch + receipt + consult feed
+        // per task, so the panel says what was dispatched and how it ended
+        // instead of repeating the same dispatch three times.
         const now = Date.now();
+        const tasks = Array.isArray(snapshotState?.tasks) ? snapshotState.tasks : [];
         const matching = (state?.events || []).filter(ev => {
           if (!ev || !ev.at) return false;
-          return roleId === 'advisor'
-            ? (ev.source === 'advisor' || ev.target === 'advisor')
-            : ev.source === roleId;
+          return ev.source === roleId || ev.target === roleId;
         });
+        if (!matching.length) return null;
         // Prefer recent activity, but never leave the panel empty: when the
         // last dispatch is hours old, show the latest events anyway.
         const recent = matching.filter(ev => now - Date.parse(ev.at) <= TRACE_WINDOW_MS);
-        const evs = (recent.length ? recent : matching).slice(-TRACE_STEPS);
-        if (!evs.length) return null;
-        const tasks = Array.isArray(snapshotState?.tasks) ? snapshotState.tasks : [];
+        const source = recent.length ? recent : matching;
+
+        function receiptOutcome(summary) {
+          const match = String(summary || '').match(/finished:\s*([a-z_]+)/i);
+          const state = match ? match[1].toLowerCase() : '';
+          if (state === 'timeout') return '超时';
+          if (state === 'failed') return '失败';
+          if (state === 'done' || state === 'done_unverified') return '完成';
+          return '';
+        }
+
+        const groups = new Map();
+        for (const ev of source) {
+          const key = ev.task_id || ev.id || ev.at;
+          let group = groups.get(key);
+          if (!group) {
+            group = {
+              taskId: ev.task_id || '', at: 0, dispatch: 0, receipt: 0, consult: 0,
+              outcomes: {}, latestKind: 'dispatch', dispatchSummary: '',
+            };
+            groups.set(key, group);
+          }
+          const stamp = Date.parse(ev.at);
+          if (!Number.isNaN(stamp) && stamp >= group.at) {
+            group.at = stamp;
+            group.latestKind = ev.kind || 'dispatch';
+          }
+          if (ev.kind === 'dispatch' && ev.source === roleId) {
+            group.dispatch += 1;
+            group.dispatchSummary = ev.summary || '';
+          } else if (ev.kind === 'receipt') {
+            group.receipt += 1;
+            const outcome = receiptOutcome(ev.summary);
+            if (outcome) group.outcomes[outcome] = (group.outcomes[outcome] || 0) + 1;
+          } else if (ev.kind === 'consult') {
+            group.consult += 1;
+          }
+        }
+        const ordered = [...groups.values()].sort((a, b) => b.at - a.at).slice(0, TRACE_STEPS);
         const node = (state?.nodes || []).find(n => n.id === roleId);
-        const latest = evs[evs.length - 1];
-        const when = latest.at ? new Date(latest.at).toLocaleTimeString(zh ? 'zh-CN' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+        if (!ordered.length) return null;
+        const when = ordered[0].at
+          ? new Date(ordered[0].at).toLocaleTimeString(zh ? 'zh-CN' : 'en-GB', { hour: '2-digit', minute: '2-digit' })
+          : '';
         return {
-          key: evs.map(e => e.id || e.at).join('|') + (node?.active ? '|a' : ''),
+          key: ordered.map(g => [g.taskId, g.at, g.dispatch, g.receipt, g.consult, g.latestKind].join(':')).join('|') + (node?.active ? '|a' : ''),
           active: !!node?.active,
           stamp: when,
-          items: evs.map(ev => {
-            const verb = EVENT_LABEL[ev.kind] || ev.kind || '';
-            let body = briefTitle(String(ev.summary || '').replace(/^\[[^\]]+\]\s*/, ''));
-            if (!body) {
-              const task = tasks.find(t => t.task_id === ev.task_id);
-              body = task
-                ? (briefTitle(task.summary || task.title) || task.project || task.task_id || '')
-                : (ev.task_id || '');
+          items: ordered.map(group => {
+            const task = group.taskId ? tasks.find(t => t.task_id === group.taskId) : null;
+            let title = task
+              ? (briefTitle(task.summary || task.title) || task.project || task.taskId || '')
+              : briefTitle(String(group.dispatchSummary || '').replace(/^\[[^\]]+\]\s*/, ''));
+            title = title.slice(0, 36);
+            const acts = [];
+            if (group.dispatch) acts.push(`派单 ${group.dispatch}`);
+            if (group.receipt) {
+              const tally = Object.entries(group.outcomes).map(([name, count]) => `${name} ${count}`).join(' / ');
+              acts.push(`回执 ${group.receipt}${tally ? `（${tally}）` : ''}`);
             }
-            body = body.slice(0, 40);
-            return { kind: ev.kind, label: `${verb}${body ? ' · ' + body : ''}` };
+            if (group.consult) acts.push(`请示 ${group.consult}`);
+            return {
+              kind: group.latestKind === 'receipt' ? 'receipt' : group.latestKind,
+              label: `${acts.join(' · ')}${title ? ` · ${title}` : ''}`,
+            };
           }),
         };
       }

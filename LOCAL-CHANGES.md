@@ -210,6 +210,8 @@
 - **事件归一化补全**（`tribody/executor.py::parse_event_stream`）：DSH 的 `tool_call` 保留工具名和 `path=/command=/pattern=` 等输入提示 → `调用 read_file · path=web/orbit.js`；`tool_result` 按 `callId` 回填工具名 → `read_file 完成` / `read_file 失败`；`thinking` 保留截断后的推理文本；工具结果摘要放在 `detail` 作为悬浮提示。
 - **任务名取错根因**：Antigravity 简报首行是模板表头 `任务 / 轮次 / 执行者 / 工作目录：`，而 `dispatch_to_executor` 直接拿 `prompt` 第一行当任务名，导致任务标题、派单摘要、Hub 面板全是这行表头。新增 `tribody/titles.py::title_from_brief`：跳过模板行，优先取 `任务编号：` / `任务：` / `任务目标：` 等字段，其次取第一个普通行；任务创建、会话标签、派单摘要统一改用它。`summarize_task_title` 遇到纯模板行返回空，`public_task` 回退为 `项目 · 任务号`。
 - 前端 `orbit.js` 新增 `briefTitle()`：遗留任务的模板式标题在 Executor 卡片、Hub / 监工面板中回退为任务名（或 `project · taskId`），不再显示表头。Hub / 监工面板在最近 30 分钟没有事件时回退显示最近 3 条历史记录（标题带原始时间），不再移入即空白。
+- **中枢动作面板按任务汇总**：同一任务的多次派单/回执合并为一行（`派单 N · 回执 M（完成/失败/超时）· 任务名`），最多显示最近 3 个任务；不再把同一任务的重复派单逐条罗列。回执结果从 `Executor finished: <state>` 解析。
+
 - 回填了当前两单：`T-6868A1` → `V1.9-R2（Batch 0 + Batch 1：…）`（取自其简报的「任务编号」）；`T-2498F2` → `AI 教研审校第二批开发（…）`（取自其简报的「任务」）。
 - 验证：新增 `test_tool_and_thinking_events_are_human_readable` 与 3 条 `title_from_brief` 测试；`node --check web/orbit.js` 通过；158 tests OK；`verify_setup.py` ok；`privacy_audit.py` 95 files / 0 leaks。当前正在跑的任务由旧进程解析，标签仍是 `tool_call/tool_result`；服务在任务结束、空闲后已安排自动重启，后续任务生效。
 
