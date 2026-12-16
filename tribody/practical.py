@@ -51,7 +51,7 @@ PHASE_ORDER = ("develop", "verify", "rework", "other")
 ROLE_LABELS = {
     "executor": ("执行", "Executor"),
     "hub": ("中枢", "Hub"),
-    "advisor": ("监工", "Supervisor"),
+    "advisor": ("顾问", "Advisor"),
     "other": ("其他", "Other"),
 }
 PHASE_LABELS = {
@@ -586,7 +586,7 @@ def first_acceptance(task: dict[str, Any]) -> dict[str, Any]:
     auto = task.get("auto_accept") if isinstance(task.get("auto_accept"), dict) else None
     if first_review is None:
         if task.get("status") == "done" and auto and auto.get("status") == "passed":
-            return {"result": "auto_passed", "label_zh": "程序验收通过（非监工评审）", "label_en": "Automated check passed (not supervisor review)"}
+            return {"result": "auto_passed", "label_zh": "程序验收通过（非顾问评审）", "label_en": "Automated check passed (not advisor review)"}
         if task.get("status") == "done":
             return {"result": "done_without_review", "label_zh": "直接完成，无验收记录", "label_en": "Done without a review event"}
         return {"result": "not_reviewed", "label_zh": "尚未送验", "label_en": "Not submitted for review"}
@@ -947,8 +947,8 @@ def recommend_dispatch(
         reasons_en.append(f"hub quota is only {hub_pct:.1f}%")
     if risk == "high" and advisor_pct is not None and advisor_pct < low_pct:
         wait = True
-        reasons_zh.append(f"监工额度仅 {advisor_pct:.1f}%，高风险任务不宜硬上")
-        reasons_en.append(f"supervisor quota is only {advisor_pct:.1f}%; high risk should not push through")
+        reasons_zh.append(f"顾问额度仅 {advisor_pct:.1f}%，高风险任务不宜硬上")
+        reasons_en.append(f"advisor quota is only {advisor_pct:.1f}%; high risk should not push through")
 
     if scale == "small" and risk == "low" and files <= 2:
         source, executor, owner = "codex-direct-edit", "codex", "hub"
@@ -957,14 +957,14 @@ def recommend_dispatch(
         reasons_en.append("single-axis small change; no extra DSH supervision overhead")
     elif scale == "large" or risk == "high":
         source, executor, owner = "codex", DIRECT_EXECUTOR, "executor"
-        label_zh, label_en = "Codex → DSH + 监工", "Codex → DSH + supervisors"
+        label_zh, label_en = "Codex → DSH + 顾问", "Codex → DSH + advisors"
         reasons_zh.append("任务较大或高风险，走 DSH 执行并保留验收回执")
         reasons_en.append("larger/high-risk work runs through DSH with a verification receipt")
     else:
         source, executor, owner = "antigravity", DIRECT_EXECUTOR, "executor"
         label_zh, label_en = "Antigravity → DSH", "Antigravity → DSH"
-        reasons_zh.append("中等规模，复用 Neon 中枢和现有监工组")
-        reasons_en.append("medium scope; reuse the Neon hub and existing supervisors")
+        reasons_zh.append("中等规模，复用 Neon 中枢和现有顾问")
+        reasons_en.append("medium scope; reuse the Neon hub and existing advisors")
     if wait:
         label_zh = "建议等待或手动确认"
         label_en = "Wait or confirm manually"
@@ -1126,7 +1126,7 @@ def run_auto_verification(store: Any, *, task_id: str | None = None, force: bool
             attempt["evidence"] = evidence
             store.update_task(tid, status="done", stage="done", progress=100, receipt_verified=True)
             _set_auto_accept(store, tid, attempt)
-            store.append_task_event(tid, "report", "程序验收通过（非监工评审）· 已按允许清单执行本地检查")
+            store.append_task_event(tid, "report", "程序验收通过（非顾问评审）· 已按允许清单执行本地检查")
             changed += 1
             results.append({"task_id": tid, "status": "passed", "receipt_hash": receipt_hash})
         else:

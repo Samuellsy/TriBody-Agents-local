@@ -614,7 +614,7 @@ def _brief_text(task: dict[str, Any], evidence: dict[str, Any]) -> str:
         f"- 结论：{evidence.get('status')}",
         f"- 检查：{evidence.get('passed', 0)} 通过 / {evidence.get('failed', 0)} 失败 / {evidence.get('skipped', 0)} 跳过",
         f"- 来源：{evidence.get('source', '')}",
-        f"- 说明：程序验收，不是监工评审。",
+        f"- 说明：程序验收，不是顾问评审。",
         "",
         "## 检查项",
     ]
@@ -859,7 +859,7 @@ def run_acceptance(
         updates.update(status="review", stage="review", progress=88, receipt_verified=False)
     _patch_task(store, task_id, updates)
     if status == "passed":
-        store.append_task_event(task_id, "report", "程序验收通过（非监工评审）· 本地检查全部通过")
+        store.append_task_event(task_id, "report", "程序验收通过（非顾问评审）· 本地检查全部通过")
     elif status == "failed":
         store.append_task_event(task_id, "report", f"程序验收未通过 · {failed} 项检查失败")
     else:

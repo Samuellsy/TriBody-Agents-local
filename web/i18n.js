@@ -283,7 +283,7 @@
       alertsOnlyBadge: '默认只提醒',
       autoAcceptLabel: '启用自动验收（有检查清单就跑检查；没有的自动标为“已完成·未验证”）',
       autoReworkLabel: '失败时自动退回执行（有重试上限）',
-      automationSafety: '不接受前端任意命令，不自动派付费任务，不伪造监工评审；程序验收单独记录。',
+      automationSafety: '不接受前端任意命令，不自动派付费任务，不伪造顾问评审；程序验收单独记录。',
       runAutomation: '运行一轮验收',
       thresholdsHeading: '监控阈值',
       thresholdsLead: '只保存在本机；默认只提醒，不会自动中断。',

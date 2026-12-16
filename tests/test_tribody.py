@@ -802,7 +802,7 @@ if (-not $failed) { throw "Empty stubs must fail" }
         self.assertEqual(by_id["executor"]["remaining_pct"], 66.0)
         self.assertTrue(by_id["executor"]["quota_applicable"])
         self.assertEqual(by_id["executor"]["provider"], "DeepSeek")
-        self.assertEqual(by_id["advisor"]["name"], "Supervisors")
+        self.assertEqual(by_id["advisor"]["name"], "Advisors")
         self.assertEqual(by_id["advisor"]["provider"], "Carbon + Opus")
         self.assertEqual(by_id["advisor"]["remaining_pct"], 77.0)
         self.assertEqual(by_id["advisor"]["quota_owner"], "Opus")

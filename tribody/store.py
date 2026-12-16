@@ -392,7 +392,7 @@ class TriBodyStore:
                     elif updates.get("status") == "review":
                         task["stage"] = "review"
                         task["progress"] = max(int(task.get("progress") or 0), 88)
-                        events.append({"at": now, "kind": "review", "detail": "Moved to verification review", "text": "提交验收 · 等待监工验收"})
+                        events.append({"at": now, "kind": "review", "detail": "Moved to verification review", "text": "提交验收 · 等待顾问验收"})
                     elif updates.get("status") == "in_progress" and updates.get("rework_count") is not None:
                         task["stage"] = "execute"
                         task["progress"] = 50
@@ -453,7 +453,7 @@ class TriBodyStore:
                 events.append({
                     "at": utc_now(),
                     "kind": "report",
-                    "text": f"监工评审完成 · {' + '.join(assigned)} · {clean}",
+                    "text": f"顾问评审完成 · {' + '.join(assigned)} · {clean}",
                 })
                 task["events"] = events[-24:]
                 task["updated_at"] = utc_now()

@@ -166,7 +166,7 @@ def repair_brief(task: dict[str, Any], acceptance: dict[str, Any], decision: dic
     lines = [
         f"自动修复请求 · {task.get('task_id', '')}",
         "",
-        "这是程序验收失败后的同任务修复，不是新的派单，也不是监工评审。",
+        "这是程序验收失败后的同任务修复，不是新的派单，也不是顾问评审。",
         f"失败指纹：{decision.get('fingerprint')}；第 {decision.get('next_attempt')} 次，上限 {decision.get('max_repairs')}。",
         "",
         "失败证据（已脱敏，不含日志原文与私密路径）：",

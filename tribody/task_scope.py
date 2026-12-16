@@ -128,10 +128,10 @@ def scope_roles(initiator: Any) -> dict[str, dict[str, Any]]:
             "quota_note_zh": "DeepSeek 额度来自 key pool 余额",
         },
         "advisor": {
-            "name": "Supervisors",
+            "name": "Advisors",
             "provider": " + ".join(spec["supervisors"]),
-            "role_en": "Supervisors",
-            "role_zh": "监工组",
+            "role_en": "Advisors",
+            "role_zh": "顾问",
             "quota_applicable": True,
             "quota_owner": "Opus",
             "quota_note_en": spec["advisor_quota_note_en"],
@@ -194,7 +194,7 @@ def _event_text(event: dict[str, Any]) -> tuple[str, str]:
     if kind == "executor_end" or detail.startswith("Executor finished"):
         return "review", text or "执行结束 · 等待验收"
     if kind == "review" or detail.startswith("Moved to verification review"):
-        return "review", text or "提交验收 · 等待监工验收"
+        return "review", text or "提交验收 · 等待顾问验收"
     if kind == "rework" or detail.startswith("Rework round"):
         return "rework", text or "返工 · 回到开发修改"
     if kind == "done" or detail.startswith("Marked done"):

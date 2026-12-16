@@ -580,7 +580,7 @@
       ? modelUsage.renderProviderInline(modelLine, node.display_selected)
       : esc(modelLine);
     const shortRole = zh
-      ? ({ hub: '中枢', executor: '执行', advisor: '监工' }[node.id] || node.display_name || node.id)
+      ? ({ hub: '中枢', executor: '执行', advisor: '顾问' }[node.id] || node.display_name || node.id)
       : ({ hub: 'Hub', executor: 'Exec', advisor: 'Sup' }[node.id] || node.display_name || node.id);
     return `<button type="button" class="top-model-summary" data-model-card-toggle="${esc(node.id)}" aria-expanded="${openModelId === node.id ? 'true' : 'false'}" aria-label="${esc(`${node.display_name || node.id} · ${winHtml.replace(/<[^>]+>/g, ' ')}`)}">
       <span class="tms-id"><i class="tms-orb"></i><span class="tms-name"><span class="tms-role">${esc(shortRole)}</span><small class="tms-model-line">${modelHtml}</small></span></span>
@@ -610,14 +610,14 @@
     const openBody = document.querySelector('#quotaGrid .quota-card.is-open .quota-card-body');
     const openScroll = openBody?.scrollTop || 0;
     $('advisorField').textContent = local('Astra 6.3 与 Opus 5.5 共同监督。双方确认方案后，由 Astra 指挥。请手动转交简报。', 'Astra 6.3 and Opus 5.5 jointly supervise. Astra leads after agreement. Forward briefs manually.');
-    taskForm.elements.owner.querySelector('[value=advisor]').textContent = local('Advisors · 监工组', 'Advisors');
+    taskForm.elements.owner.querySelector('[value=advisor]').textContent = local('Advisors · 顾问', 'Advisors');
     syncAdvisor();
     $('quotaGrid').innerHTML = nodes.map(n => {
       const review = state?.task_scope?.supervisor_review || {};
       const scopeReview = { status: n.review_status, evidence: n.reviewed ? 'backend' : null };
       const advisorExtra = n.id === 'advisor'
         ? (n.display_direct
-          ? `<div class="role-caption task-scope-review">${esc(local('监工组', 'Supervisors'))} ${modelUsage.renderProviderInline ? modelUsage.renderProviderInline(n.display_provider || '', n.display_selected) : esc(n.display_provider || '')} · ${reviewText(scopeReview, zh)}</div>`
+          ? `<div class="role-caption task-scope-review">${esc(local('顾问', 'Advisors'))} ${modelUsage.renderProviderInline ? modelUsage.renderProviderInline(n.display_provider || '', n.display_selected) : esc(n.display_provider || '')} · ${reviewText(scopeReview, zh)}</div>`
           : `<button class="consult-pair" type="button" data-consult ${ro ? 'disabled' : ''}>
               <span>${esc(n.display_provider || 'Astra + Opus')} ${zh ? '共同监督' : 'joint review'}</span>
               <span class="astra">→ Astra ${zh ? '指挥' : 'leads'} ↗</span>
@@ -796,7 +796,7 @@
             <span>${esc(stageLabel(task.stage))}</span>
             <span>${formatAgo(task.updated_at)}</span>
             ${direct ? `<span class="origin-tag">${esc(sourceLabel(task))}</span>` : ''}
-            ${direct && task.status === 'review' && !(task.supervisor_review?.status === 'reviewed' && task.supervisor_review?.evidence) ? `<span class="review-tag">${local('监工待评审', 'Supervisors pending')}</span>` : ''}
+            ${direct && task.status === 'review' && !(task.supervisor_review?.status === 'reviewed' && task.supervisor_review?.evidence) ? `<span class="review-tag">${local('顾问待评审', 'Advisors pending')}</span>` : ''}
             ${task.rework_count ? `<span>R${task.rework_count}</span>` : ''}
             ${task.receipt_verified === true ? '<span>SHA-256 ✓</span>' : ''}
           </div>
@@ -839,7 +839,7 @@
       ${task.notes ? `<p style="font-size:13px;line-height:1.5;margin:0 0 12px">${esc(task.notes)}</p>` : ''}
       ${direct ? `<div class="task-origin-card">
         <div><strong>${local('任务级来源', 'Task-level origin')}</strong><span>${esc(sourceLabel(task))} · Hub ${esc(scope?.hub_model || (task.initiator === 'codex' ? 'Astra' : 'Neon'))} → DeepSeek</span></div>
-        <div><strong>${local('监工组', 'Supervisors')}</strong><span>${esc(review.reviewers?.join(' + ') || state?.model_view?.roles?.advisor?.provider || 'Carbon + Opus')} · ${reviewText({ ...review, status: reviewState }, i18n.getLang() === 'zh')}</span></div>
+        <div><strong>${local('顾问', 'Advisors')}</strong><span>${esc(review.reviewers?.join(' + ') || state?.model_view?.roles?.advisor?.provider || 'Carbon + Opus')} · ${reviewText({ ...review, status: reviewState }, i18n.getLang() === 'zh')}</span></div>
         <p class="empty-note">${local('仅本次任务；配置与各模型额度未被改写。', 'This task only; configuration and model quotas are untouched.')}</p>
       </div>` : ''}
       <div class="task-detail-grid">
@@ -847,7 +847,7 @@
         <div><span>${local('有效执行 / 等待', 'Exec / wait')}</span><b>${fmtDuration(report?.durations?.exec_ms)} / ${fmtDuration(report?.durations?.wait_ms)}</b><small>${esc(report?.durations?.quality || 'unknown')}</small></div>
         <div><span>${local('返工耗时', 'Rework time')}</span><b>${fmtDuration(report?.durations?.rework_ms)}</b></div>
         <div><span>${local('本任务实测', 'Task measured')}</span><b>${cost?.available ? `${fmtNum(cost.tokens.total)} tokens` : local('未知', 'Unknown')}</b><small>${esc(cost?.quality || '')}</small></div>
-        <div><span>${local('程序验收', 'Programmatic check')}</span><b>${auto ? esc(auto.status) : '—'}</b><small>${local('非监工评审', 'not supervisor review')}</small></div>
+        <div><span>${local('程序验收', 'Programmatic check')}</span><b>${auto ? esc(auto.status) : '—'}</b><small>${local('非顾问评审', 'not advisor review')}</small></div>
       </div>
       ${anomalies.length ? `<div class="task-detail-alerts">${anomalies.map(a => `<p>${esc(i18n.getLang() === 'zh' ? a.reason_zh : a.reason_en)}</p>`).join('')}</div>` : ''}
       <h3 style="font-size:12px;color:var(--ink-3);margin:0 0 8px">${t('detailEvents')}</h3>
@@ -873,8 +873,8 @@
     const review = task.supervisor_review;
     const verified = [];
     if (task.receipt_verified === true) verified.push(zh ? '回执校验通过（执行者自证）' : 'Receipt verified (executor evidence)');
-    if (task.auto_accept?.status === 'passed') verified.push(zh ? '本地允许清单检查通过（非监工评审）' : 'Allowlisted local check passed (not a supervisor review)');
-    if (review?.status === 'reviewed' && review.evidence) verified.push(`${zh ? '监工结论' : 'Supervisor'}: ${review.evidence}`);
+    if (task.auto_accept?.status === 'passed') verified.push(zh ? '本地允许清单检查通过（非顾问评审）' : 'Allowlisted local check passed (not an advisor review)');
+    if (review?.status === 'reviewed' && review.evidence) verified.push(`${zh ? '顾问结论' : 'Advisor'}: ${review.evidence}`);
     if (Array.isArray(task.checks) && task.checks.length) verified.push(zh ? `已配置 ${task.checks.length} 项允许清单检查` : `${task.checks.length} allowlisted checks configured`);
     const next = task.status === 'done'
       ? (zh ? '无需继续执行；如需扩展请新建任务。' : 'No further execution needed; create a new task for follow-up.')
@@ -1891,7 +1891,7 @@
       ${advice.smart ? window.TriBodyBrief.advice(advice.smart) : `<strong>${local('本地规则建议', 'Local rule advice')} · ${esc(zh ? advice.label_zh : advice.label_en)}</strong>
       <p>${esc((zh ? advice.reasons_zh : advice.reasons_en).join(' · '))}</p>`}
       <small>${local('预估', 'Estimate')} ${esc(String(advice.estimate_minutes))}m · ${local('中枢', 'Hub')} ${esc(advice.hub)} · ${local('手动确认后只记录选择，不会启动外部客户端', 'manual confirmation only records the choice; no external client starts')}</small>
-      <small>${local('可用额度', 'Available quota')} · Hub ${advice.quota?.hub_remaining_pct ?? '—'}% · ${local('监工', 'Supervisor')} ${advice.quota?.advisor_remaining_pct ?? '—'}%</small>
+      <small>${local('可用额度', 'Available quota')} · Hub ${advice.quota?.hub_remaining_pct ?? '—'}% · ${local('顾问', 'Advisor')} ${advice.quota?.advisor_remaining_pct ?? '—'}%</small>
       ${advice.wait ? `<p class="advice-wait">${local('当前额度偏低，建议等待或确认后再派。', 'Quota is low; wait or confirm before dispatch.')}</p>` : ''}
       <div class="dialog-actions"><button type="button" data-use-advice="1">${local('采用建议', 'Use advice')}</button></div>
     `;

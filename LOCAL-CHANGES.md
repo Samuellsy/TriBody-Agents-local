@@ -293,3 +293,10 @@
 
 - 新增 `scripts/install_desktop.ps1`：在当前用户桌面生成 `三体工作台.lnk`（可用 `-Name` 改名、`-StartMenu` 同时装开始菜单、`-Uninstall` 移除）。快捷方式用 `pythonw.exe` 运行 `scripts/launch_gui.py`，无控制台窗口；点击后如服务未运行会先启动，再打开浏览器；图标用 `assets/tribody-app.ico`。
 - 本机已安装：`D:\HuaweiMoveData\Users\10027\Desktop\三体工作台.lnk`；实测 `python scripts/launch_gui.py --no-open` 能拉起服务（`/api/health` ok、非 demo）。
+
+
+## 2026-12-16 顾问角色统一命名
+
+- 界面里顾问角色统一为“顾问”（英文统一 Advisors）：星盘芯片（原“监工组/顾问组”）、额度卡标题与“顾问额度”页签、底部额度卡、流程链、动作面板（“顾问动作”）、待评审/已评审/结论/额度提示、任务详情与推荐理由等。
+- 后端生成的公开事件文案同步改为“顾问评审/等待顾问验收/非顾问评审”；测试 `test_tribody.py` 的名称期望同步。
+- 保留未改：产品品牌词“监工台/局域网监工”等非角色含义文案；历史任务里已经写入的“监工评审”旧事件文本。

@@ -136,8 +136,8 @@
         hub: { name: 'Hub', provider: hub, role_en: 'Hub', role_zh: '中枢' },
         executor: { name: 'Executor', provider: 'DeepSeek', role_en: 'Executor', role_zh: '执行' },
         advisor: {
-          name: 'Supervisors', provider: supervisors.join(' + '),
-          role_en: 'Supervisors', role_zh: '监工组',
+          name: 'Advisors', provider: supervisors.join(' + '),
+          role_en: 'Advisors', role_zh: '顾问',
         },
       },
       progress,
@@ -294,10 +294,10 @@
       name: 'Executor', provider: 'DeepSeek', role_en: 'Executor', role_zh: '执行', ...(roles.executor || {}),
     };
     roles.advisor = {
-      name: 'Supervisors',
+      name: 'Advisors',
       provider: supervisors.join(' + '),
-      role_en: 'Supervisors',
-      role_zh: '监工组',
+      role_en: 'Advisors',
+      role_zh: '顾问',
       ...(roles.advisor || {}),
       review_status: review.status,
       reviewers: review.reviewers,
@@ -649,7 +649,7 @@
       const TRACE_HEAD = {
         hub: { zh: '中枢动作', en: 'Hub actions' },
         executor: { zh: '执行过程', en: 'Executor trace' },
-        advisor: { zh: '监工动作', en: 'Supervisor actions' },
+        advisor: { zh: '顾问动作', en: 'Advisor actions' },
       };
       const EVENT_LABEL = { dispatch: '派单', receipt: '回执', consult: '请示' };
       const TRACE_STEPS = 3;
@@ -2410,7 +2410,7 @@
             cls: 'is-pending',
             active: true,
             idle: false,
-            title: zh ? '监工待评审（仅分工，未调用审核）' : 'Supervisors pending (assignment only; review not invoked)',
+            title: zh ? '顾问待评审（仅分工，未调用审核）' : 'Advisors pending (assignment only; review not invoked)',
           };
         }
         const pct = typeof progress.pct === 'number' ? ` ${progress.pct}%` : '';
@@ -2500,8 +2500,8 @@
         const rows = progress?.timeline || [];
         const phase = zh ? progress?.phase_zh : progress?.phase_en;
         const title = progress?.done ? (zh ? '最近任务' : 'Latest task') : (zh ? '任务进度' : 'Task progress');
-        const reviewText = reviewed ? (zh ? '监工已评审' : 'Reviewed') :
-          (zh ? '监工待评审' : 'Supervisors pending');
+        const reviewText = reviewed ? (zh ? '顾问已评审' : 'Reviewed') :
+          (zh ? '顾问待评审' : 'Advisors pending');
         const html = !progress ? `<strong>${zh?'暂无任务记录':'No tasks yet'}</strong>` : `
           <div class="task-pop-heading">${title}<b>${progress.done ? '' : (zh?'预估 ':'Est. ')}${progress.pct}%</b></div>
           <div class="task-pop-track"><i style="width:${progress.pct}%"></i></div>
@@ -2650,7 +2650,7 @@
         demoBadge.hidden = !state?.is_demo;
         scopeBadge.hidden = !scope;
         scopeBadge.textContent = scope
-          ? `${zh ? (scope.origin_zh || '直派') : (scope.origin_en || 'Direct')} · ${zh ? (scope.label_zh || '仅本次任务') : (scope.label_en || 'This task only')} · ${scopeReview.status === 'reviewed' && scopeReview.evidence ? (zh ? '已审核' : 'Reviewed') : (zh ? '监工待评审' : 'Supervisors pending')}`
+          ? `${zh ? (scope.origin_zh || '直派') : (scope.origin_en || 'Direct')} · ${zh ? (scope.label_zh || '仅本次任务') : (scope.label_en || 'This task only')} · ${scopeReview.status === 'reviewed' && scopeReview.evidence ? (zh ? '已审核' : 'Reviewed') : (zh ? '顾问待评审' : 'Advisors pending')}`
           : '';
         root.dataset.taskScope = scope?.task_id || '';
         renderTaskTabs();
@@ -2669,8 +2669,8 @@
           const scoped = !!n?.task_scoped;
           const satCount = n?.concurrent ? ` · ${n.concurrent}` : '';
           const role = scoped
-            ? (zh ? {hub:'中枢',executor:'执行',advisor:'监工组'}[id] : '')
-            : (zh ? {hub:'中枢',executor:'执行',advisor:'顾问组'}[id] : '');
+            ? (zh ? {hub:'中枢',executor:'执行',advisor:'顾问'}[id] : '')
+            : (zh ? {hub:'中枢',executor:'执行',advisor:'顾问'}[id] : '');
           const fallbackModel = scoped
             ? { hub: 'Astra', executor: 'DeepSeek', advisor: 'Carbon + Opus' }[id]
             : { hub: 'Neon', executor: 'DeepSeek', advisor: 'Astra + Opus' }[id];
@@ -2686,7 +2686,7 @@
             ? _mu.renderProviderInline(model, n?.display_selected || (id === 'hub' ? 'neon' : id === 'executor' ? 'v4' : 'astra'))
             : (!scoped && id === 'advisor' ? '<span class="astra">Astra</span> + Opus' : esc(model));
           const nodeLabel = scoped
-            ? (n?.name || {hub:'Hub',executor:'Executor',advisor:'Supervisors'}[id])
+            ? (n?.name || {hub:'Hub',executor:'Executor',advisor:'Advisors'}[id])
             : labels[id];
           const nextHtml = `<strong><span class="node-label">${esc(nodeLabel)}</span><span class="node-role">${role}</span>${capsuleHtml(n, zh)}</strong><small class="node-model-line">${modelHtml}${satCount ? `<span class="node-sat-count">${esc(satCount)}</span>` : ''}</small>${progressHtml(n, zh)}`;
           if (nextHtml !== lastButtonHtml[id]) {

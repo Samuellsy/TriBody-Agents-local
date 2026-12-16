@@ -45,7 +45,7 @@ window.TriBodyBrief = (() => {
     const lines = [
       `${task.task_id} · ${local('程序验收','Checks')} ${status(c.status)}`,
       `${local('通过','Passed')} ${number(c.passed)} · ${local('失败','Failed')} ${number(c.failed)} · ${local('跳过','Skipped')} ${number(c.skipped)}`,
-      `${local('自主修复','Self-repairs')} ${number(row?.repairs)} · ${local('退回','Returns')} ${number(task.rework_count)} · ${verified ? local('有监工评审记录','Review recorded') : local('无监工评审记录','No review recorded')}`
+      `${local('自主修复','Self-repairs')} ${number(row?.repairs)} · ${local('退回','Returns')} ${number(task.rework_count)} · ${verified ? local('有顾问评审记录','Review recorded') : local('无顾问评审记录','No review recorded')}`
     ];
     if (browser) lines[1] += local(' ｜ 浏览器通过 ',' | Browser passed ')+number(browser.passed)+local('，失败 ', ', failed ')+number(browser.failed)+local('，跳过 ', ', skipped ')+number(browser.skipped);
     if (!c.status) issues.push(local('没有可核对的程序验收结果','No check results available'));

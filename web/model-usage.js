@@ -110,8 +110,8 @@
     antigravity: Object.freeze({ hub: 'neon', executor: 'v4', advisor: 'astra' }),
   });
 
-  const ROLE_NAMES = Object.freeze({ hub: 'Hub', executor: 'Executor', advisor: 'Supervisors' });
-  const ROLE_ZH = Object.freeze({ hub: '中枢', executor: '执行', advisor: '监工组' });
+  const ROLE_NAMES = Object.freeze({ hub: 'Hub', executor: 'Executor', advisor: 'Advisors' });
+  const ROLE_ZH = Object.freeze({ hub: '中枢', executor: '执行', advisor: '顾问' });
   const VALID_SOURCES = new Set(['codex', 'gemini_shared', 'claude', 'dsh']);
   const VALID_STATUS = new Set(['ok', 'stale', 'expired', 'unavailable', 'idle']);
 
@@ -801,7 +801,7 @@
     const roles = snapshot?.model_view?.roles;
     if (!roles) return '';
     const zh = getLang() === 'zh';
-    return `${zh ? 'Hub 中枢' : 'Hub'} ${roles.hub.label} · ${zh ? 'Executor 执行' : 'Executor'} ${roles.executor.label} · ${zh ? '监工组' : 'Supervisors'} ${roles.advisor.provider}`;
+    return `${zh ? 'Hub 中枢' : 'Hub'} ${roles.hub.label} · ${zh ? 'Executor 执行' : 'Executor'} ${roles.executor.label} · ${zh ? '顾问' : 'Advisors'} ${roles.advisor.provider}`;
   }
 
   function applySceneMeta(root, snapshot) {
@@ -908,7 +908,7 @@
     if (!models.length) return '';
     const role = node.id || '';
     const kicker = role === 'advisor'
-      ? local('监工额度', 'Supervisor quota')
+      ? local('顾问额度', 'Advisor quota')
       : role === 'executor'
         ? local('执行模型', 'Executor model')
         : local('模型', 'Model');
