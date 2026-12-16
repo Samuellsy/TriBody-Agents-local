@@ -287,3 +287,9 @@
 - 测试：新增 `test_all_hub_traces_exposes_both_sources_for_client_switch`；169 tests OK；privacy 97/0。
 
 - 2026-12-15：Executor 芯片去掉任务名那一行（面板里仍有任务名），芯片只保留角色/状态/模型。
+
+
+## 2026-12-16 安装到桌面
+
+- 新增 `scripts/install_desktop.ps1`：在当前用户桌面生成 `三体工作台.lnk`（可用 `-Name` 改名、`-StartMenu` 同时装开始菜单、`-Uninstall` 移除）。快捷方式用 `pythonw.exe` 运行 `scripts/launch_gui.py`，无控制台窗口；点击后如服务未运行会先启动，再打开浏览器；图标用 `assets/tribody-app.ico`。
+- 本机已安装：`D:\HuaweiMoveData\Users\10027\Desktop\三体工作台.lnk`；实测 `python scripts/launch_gui.py --no-open` 能拉起服务（`/api/health` ok、非 demo）。
