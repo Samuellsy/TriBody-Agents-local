@@ -1,8 +1,8 @@
 @echo off
 rem Local launcher for the TriBody "executor" role -> DeepSeek Harness headless.
-rem Loads XTHK_API_KEY from data\dsh-env.cmd (gitignored, machine-local) so the
-rem headless profile can reach provider route "xthk" (company key pool), the same
-rem route the DSH desktop profile uses.
+rem The model route and credentials come from the DSH headless profile
+rem (deepseek-official / DEEPSEEK_API_KEY from the shared credentials store);
+rem data\dsh-env.cmd is optional and holds local environment overrides.
 rem Paths are derived from the environment so this file carries no personal path.
 setlocal
 set PYTHONUTF8=1

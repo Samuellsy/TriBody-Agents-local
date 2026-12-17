@@ -300,3 +300,11 @@
 - 界面里顾问角色统一为“顾问”（英文统一 Advisors）：星盘芯片（原“监工组/顾问组”）、额度卡标题与“顾问额度”页签、底部额度卡、流程链、动作面板（“顾问动作”）、待评审/已评审/结论/额度提示、任务详情与推荐理由等。
 - 后端生成的公开事件文案同步改为“顾问评审/等待顾问验收/非顾问评审”；测试 `test_tribody.py` 的名称期望同步。
 - 保留未改：产品品牌词“监工台/局域网监工”等非角色含义文案；历史任务里已经写入的“监工评审”旧事件文本。
+
+
+## 2026-12-18 TriBody 执行器停用 xthk，改走 DeepSeek 官方路由
+
+- `~/.dsh/profiles/headless/cordis.patch.yml`：移除 `llm-pi-ai` 的 xthk provider，改为与桌面 DSH 一致的 `llm-deepseek`（`deepseek-official`，baseURL `https://ark.cn-beijing.volces.com/api/plan`），`agent-default-model` = `deepseek-official / deepseek-v4.1-flash-1214`（reasoningEffort: high）。
+- 凭据：headless CLI 启动时未从共享 credentials 读到 `DEEPSEEK_API_KEY`，因此本地 `data/dsh-env.cmd`（gitignored）写入 `set "DEEPSEEK_API_KEY=..."`；`bin/dsh-headless.cmd` 启动时加载。`XTHK_API_KEY` 已从该文件移除。
+- 额度同步：`data/config.json.quota_sync` 改为 `enabled: false, providers: {}`；executor 额度记录重置为 `unconfigured`，不再读取 xthk keypool（执行器额度卡会显示未知，直到接入新的 DeepSeek 额度来源）。
+- 验证：`bin/dsh-headless.cmd --json "只回复两个大写字母：OK"` 返回 thinking + `text: OK`、`turn_end reason: completed`；TriBody 已重启，`/api/health` 200，quotas executor 为 unconfigured。
