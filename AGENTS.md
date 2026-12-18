@@ -8,6 +8,7 @@ When the user assigns work to DSH, use the project's dispatch entry for the conv
 
 - From Antigravity with Neon, use `bin\neon-dispatch.cmd` with `--prompt-file` and the brief's absolute path. This records Neon as Hub and assigns Astra and Opus as supervisors.
 - From Codex with Astra, use `python -m tribody dispatch --exec dsh --initiator codex --run --wait` with `--prompt-file` and the brief's absolute path. This records Astra as Hub and assigns Carbon and Opus as supervisors.
+- DSH dispatch timeout: do not pass a short `--timeout` such as 600 for review or multi-step tasks. Omit it to use `executors.dsh.timeout_seconds` from `data/config.json` (1800 seconds on this machine), or pass at least 1800. A run cut off by the timeout is recorded as `blocked` with no final receipt, and its partial work is lost.
 - Report milestones through `tribody task update` with the task ID and `--report`. Keep each update to one public outcome or next check. Record a supervisor review only when that review actually happened.
 
 ## Core Onboarding Rule: 4-Step Protocol

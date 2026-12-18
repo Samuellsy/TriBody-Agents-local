@@ -308,3 +308,10 @@
 - 凭据：headless CLI 启动时未从共享 credentials 读到 `DEEPSEEK_API_KEY`，因此本地 `data/dsh-env.cmd`（gitignored）写入 `set "DEEPSEEK_API_KEY=..."`；`bin/dsh-headless.cmd` 启动时加载。`XTHK_API_KEY` 已从该文件移除。
 - 额度同步：`data/config.json.quota_sync` 改为 `enabled: false, providers: {}`；executor 额度记录重置为 `unconfigured`，不再读取 xthk keypool（执行器额度卡会显示未知，直到接入新的 DeepSeek 额度来源）。
 - 验证：`bin/dsh-headless.cmd --json "只回复两个大写字母：OK"` 返回 thinking + `text: OK`、`turn_end reason: completed`；TriBody 已重启，`/api/health` 200，quotas executor 为 unconfigured。
+
+
+## 2026-12-18 DSH 派单超时调整
+
+- `data/config.json` 的 `executors.dsh.timeout_seconds`：900 → 1800（本地配置，不入库）。
+- `AGENTS.md` 增加规则：DSH 评审/多步任务不要传 600 这类短 `--timeout`，省略则用配置的 1800 秒，或显式至少 1800；超时会记为 blocked 且丢失未完成的部分工作。
+- 原因：T-9C720C 由 Codex 以 `--timeout 600` 派单，运行到第 50 步（346k tok）仍在正常读文件时被 watchdog 杀掉。
